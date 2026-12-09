@@ -1,10 +1,18 @@
 import {
+  anexarAliasRelacion,
+  columnasPresentacionExtra,
+  productosDeAlias,
+  productosPorBarrasCaja,
+  productosPorCodigoProveedor,
+  registrarCambios,
+  unidadesPresentacionCompra,
+} from "@/lib/fichas";
+import {
   CANDIDATOS_POR_LINEA,
   FACTURA_PRESENTACIONES,
   PROPUESTA_CONFIANZA,
   clavesAlias,
   isUuid,
-  normalizarDescripcion,
   resolverUnidades,
   type FacturaCandidato,
   type FacturaCandidatoSenal,
@@ -107,6 +115,13 @@ async function unicoPor(columna: "codigo_barras" | "codigo_odoo", valor: string)
 }
 
 async function aliasDe(proveedorId: string, descripcionNorm: string): Promise<string | null> {
+  const desdeRelacion = await productosDeAlias(proveedorId, descripcionNorm);
+  if (desdeRelacion.length === 1) {
+    return desdeRelacion[0];
+  }
+  if (desdeRelacion.length > 1) {
+    return null;
+  }
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("catalogo_alias")
@@ -120,7 +135,12 @@ async function aliasDe(proveedorId: string, descripcionNorm: string): Promise<st
   return typeof data?.producto_id === "string" ? data.producto_id : null;
 }
 
-type Propuesta = { productoId: string; confianza: number; origen: FacturaPropuestaOrigen };
+type OrigenExacto = FacturaPropuestaOrigen | "codigo_proveedor" | "caja";
+type Propuesta = { productoId: string; confianza: number; origen: OrigenExacto };
+
+function esExacto(origen: string | undefined): boolean {
+  return origen === "alias" || origen === "codigo_proveedor" || origen === "caja";
+}
 
 async function aliasAprendido(proveedorId: string, descripcion: string | null, codigoSku: string | null): Promise<string | null> {
   for (const clave of clavesAlias(descripcion, codigoSku)) {
@@ -137,6 +157,18 @@ async function proponer(linea: LineaCatalogo, proveedorId: string | null): Promi
     const productoId = await aliasAprendido(proveedorId, linea.descripcion, linea.codigoSku);
     if (productoId) {
       return { productoId, confianza: PROPUESTA_CONFIANZA.alias, origen: "alias" };
+    }
+    if (linea.codigoSku) {
+      const porCodigo = await productosPorCodigoProveedor(proveedorId, linea.codigoSku);
+      if (porCodigo.length === 1) {
+        return { productoId: porCodigo[0], confianza: PROPUESTA_CONFIANZA.alias, origen: "codigo_proveedor" };
+      }
+    }
+  }
+  if (linea.codigoBarras) {
+    const porCaja = await productosPorBarrasCaja(linea.codigoBarras);
+    if (porCaja.length === 1) {
+      return { productoId: porCaja[0], confianza: PROPUESTA_CONFIANZA.alias, origen: "caja" };
     }
   }
   if (linea.codigoBarras) {
@@ -166,11 +198,11 @@ export async function proponerCatalogo(facturaId: string): Promise<void> {
       continue;
     }
     const propuesta = await proponer(linea, proveedorId);
-    if (linea.propuestaOrigen === "agente" && propuesta?.origen !== "alias") {
+    if (linea.propuestaOrigen === "agente" && !esExacto(propuesta?.origen)) {
       continue;
     }
     const update =
-      propuesta?.origen === "alias"
+      propuesta && esExacto(propuesta.origen)
         ? {
             producto_id: propuesta.productoId,
             ...SIN_PROPUESTA,
@@ -234,6 +266,7 @@ async function guardarAlias(proveedorId: string | null, norm: string, productoId
     if (updateError) {
       throw updateError;
     }
+    await anexarAliasRelacion(proveedorId, productoId, norm);
     return;
   }
   const { error: insertError } = await supabase
@@ -242,6 +275,7 @@ async function guardarAlias(proveedorId: string | null, norm: string, productoId
   if (insertError && insertError.code !== "23505") {
     throw insertError;
   }
+  await anexarAliasRelacion(proveedorId, productoId, norm);
 }
 
 export async function aprenderVinculos(facturaId: string, vinculos: Vinculo[], actor: Actor): Promise<void> {
@@ -275,15 +309,23 @@ export async function completarUnidades(facturaId: string): Promise<void> {
   const proveedorId = await proveedorDe(facturaId);
   const supabase = getSupabaseAdminClient();
   for (const linea of await lineasDe(facturaId)) {
-    if (!linea.productoId || !linea.presentacion || linea.presentacion === "unidad" || linea.unidadesPorPresentacion != null) {
+    if (!linea.productoId || linea.unidadesPorPresentacion != null || linea.presentacion === "unidad") {
       continue;
     }
-    const unidades = await unidadesGuardadas(linea.productoId, proveedorId, linea.presentacion);
-    if (unidades == null) {
+    let presentacion: FacturaPresentacion | null = linea.presentacion;
+    let unidades = presentacion ? await unidadesGuardadas(linea.productoId, proveedorId, presentacion) : null;
+    if (unidades == null && proveedorId) {
+      const compra = await unidadesPresentacionCompra(linea.productoId, proveedorId);
+      if (compra && (!presentacion || presentacion === compra.presentacion)) {
+        unidades = compra.unidades;
+        presentacion = compra.presentacion;
+      }
+    }
+    if (unidades == null || !presentacion || presentacion === "unidad") {
       continue;
     }
     const resuelto = resolverUnidades({
-      presentacion: linea.presentacion,
+      presentacion,
       cantidadComprada: linea.cantidadComprada,
       unidadesPorPresentacion: unidades,
       unidadesTotales: null,
@@ -293,6 +335,7 @@ export async function completarUnidades(facturaId: string): Promise<void> {
     const { error } = await supabase
       .from("factura_lineas")
       .update({
+        presentacion,
         unidades_por_presentacion: resuelto.unidadesPorPresentacion,
         unidades_totales: resuelto.unidadesTotales,
         costo_unitario: resuelto.costoUnitario,
@@ -313,25 +356,46 @@ export type PresentacionListada = {
   presentacion: FacturaPresentacion;
   unidades: number;
   confirmadoPor: string | null;
+  codigoBarras: string | null;
+  fuente: string | null;
+  confirmadoEn: string | null;
+  esPresentacionCompra: boolean;
 };
 
 export async function listarPresentaciones(filtro: { q?: string; proveedorId?: string; productoId?: string }): Promise<PresentacionListada[]> {
   const supabase = getSupabaseAdminClient();
-  let query = supabase
-    .from("producto_presentaciones")
-    .select("id, producto_id, proveedor_id, presentacion, unidades, confirmado_por, products ( nombre ), proveedores ( nombre )")
-    .order("updated_at", { ascending: false })
-    .limit(1000);
-  if (filtro.productoId && isUuid(filtro.productoId)) {
-    query = query.eq("producto_id", filtro.productoId);
+  const filtrar = <T extends { eq: (column: string, value: string) => T }>(query: T): T => {
+    let siguiente = query;
+    if (filtro.productoId && isUuid(filtro.productoId)) {
+      siguiente = siguiente.eq("producto_id", filtro.productoId);
+    }
+    if (filtro.proveedorId && isUuid(filtro.proveedorId)) {
+      siguiente = siguiente.eq("proveedor_id", filtro.proveedorId);
+    }
+    return siguiente;
+  };
+  const completa = await filtrar(
+    supabase
+      .from("producto_presentaciones")
+      .select("id, producto_id, proveedor_id, presentacion, unidades, confirmado_por, codigo_barras, fuente, confirmado_en, es_presentacion_compra, products ( nombre ), proveedores ( nombre )")
+      .order("updated_at", { ascending: false })
+      .limit(1000)
+  );
+  const base =
+    completa.error && /codigo_barras|es_presentacion_compra|confirmado_en|\bfuente\b/i.test(completa.error.message)
+      ? await filtrar(
+          supabase
+            .from("producto_presentaciones")
+            .select("id, producto_id, proveedor_id, presentacion, unidades, confirmado_por, products ( nombre ), proveedores ( nombre )")
+            .order("updated_at", { ascending: false })
+            .limit(1000)
+        )
+      : null;
+  const resultado = base ?? completa;
+  if (resultado.error) {
+    throw resultado.error;
   }
-  if (filtro.proveedorId && isUuid(filtro.proveedorId)) {
-    query = query.eq("proveedor_id", filtro.proveedorId);
-  }
-  const { data, error } = await query;
-  if (error) {
-    throw error;
-  }
+  const data = (resultado.data ?? []) as Array<Record<string, unknown>>;
   const needle = (filtro.q ?? "").trim().toLowerCase();
   const filas: PresentacionListada[] = [];
   for (const row of data ?? []) {
@@ -353,6 +417,10 @@ export async function listarPresentaciones(filtro: { q?: string; proveedorId?: s
       presentacion,
       unidades,
       confirmadoPor: typeof row.confirmado_por === "string" ? row.confirmado_por : null,
+      codigoBarras: text(row.codigo_barras),
+      fuente: text(row.fuente),
+      confirmadoEn: text(row.confirmado_en),
+      esPresentacionCompra: row.es_presentacion_compra === true,
     };
     if (needle) {
       const texto = `${item.productoNombre} ${item.proveedorNombre ?? ""}`.toLowerCase();
@@ -412,12 +480,30 @@ export async function guardarPresentacion(body: Record<string, unknown>, actor: 
     throw filaError;
   }
   const quien = typeof body.confirmadoPor === "string" && body.confirmadoPor.trim() ? body.confirmadoPor.trim() : actor;
-  const row = { producto_id: productoId, proveedor_id: proveedorId, presentacion, unidades, confirmado_por: quien, updated_at: new Date().toISOString() };
-  const { error } = fila?.id
-    ? await supabase.from("producto_presentaciones").update(row).eq("id", fila.id)
-    : await supabase.from("producto_presentaciones").insert(row);
-  if (error) {
-    throw error;
+  const extra = columnasPresentacionExtra(body);
+  const row = {
+    producto_id: productoId,
+    proveedor_id: proveedorId,
+    presentacion,
+    unidades,
+    confirmado_por: quien,
+    updated_at: new Date().toISOString(),
+    ...extra,
+    ...(extra.es_presentacion_compra === true && !extra.confirmado_en ? { confirmado_en: new Date().toISOString() } : {}),
+  };
+  const escrito = fila?.id
+    ? await supabase.from("producto_presentaciones").update(row).eq("id", fila.id).select("id").single()
+    : await supabase.from("producto_presentaciones").insert(row).select("id").single();
+  if (escrito.error) {
+    throw escrito.error;
+  }
+  const presentacionId = String(escrito.data?.id ?? fila?.id ?? "");
+  if (extra.es_presentacion_compra === true && proveedorId && presentacionId) {
+    await supabase.from("producto_presentaciones").update({ es_presentacion_compra: false }).eq("producto_id", productoId).eq("proveedor_id", proveedorId).neq("id", presentacionId);
+    await supabase.from("producto_proveedor").upsert(
+      { producto_id: productoId, proveedor_id: proveedorId, presentacion_compra_id: presentacionId, activo: true },
+      { onConflict: "producto_id,proveedor_id" }
+    );
   }
 
   const { data: lineas, error: lineasError } = await supabase
@@ -599,11 +685,22 @@ export async function candidatosCatalogo(facturaId: string, lineas: LineaParaCan
       }
       encontrados.set(productoId, actual);
     };
-    const norm = normalizarDescripcion(linea.descripcion);
-    if (proveedorId && norm) {
-      const alias = await aliasDe(proveedorId, norm);
-      if (alias) {
-        agregar(alias, "alias");
+    if (proveedorId) {
+      for (const clave of clavesAlias(linea.descripcion, linea.codigoSku)) {
+        const alias = await aliasDe(proveedorId, clave);
+        if (alias) {
+          agregar(alias, "alias");
+        }
+      }
+      if (linea.codigoSku) {
+        for (const id of await productosPorCodigoProveedor(proveedorId, linea.codigoSku)) {
+          agregar(id, "codigoProveedor");
+        }
+      }
+    }
+    if (linea.codigoBarras) {
+      for (const id of await productosPorBarrasCaja(linea.codigoBarras)) {
+        agregar(id, "caja");
       }
     }
     if (linea.codigoBarras) {
@@ -631,7 +728,7 @@ export async function candidatosCatalogo(facturaId: string, lineas: LineaParaCan
     ultimasCompras(ids, proveedorId, facturaId),
   ]);
   const peso = (senales: Set<FacturaCandidatoSenal>) =>
-    senales.has("alias") ? 3 : senales.has("barras") ? 2 : senales.has("odoo") ? 1 : 0;
+    senales.has("alias") || senales.has("codigoProveedor") ? 4 : senales.has("caja") ? 3 : senales.has("barras") ? 2 : senales.has("odoo") ? 1 : 0;
 
   const resultado = new Map<string, FacturaCandidato[]>();
   porLinea.forEach((encontrados, lineaId) => {
@@ -658,4 +755,83 @@ export async function candidatosCatalogo(facturaId: string, lineas: LineaParaCan
     resultado.set(lineaId, candidatos);
   });
   return resultado;
+}
+
+export async function actualizarPresentacion(id: string, body: Record<string, unknown>, actor: Actor) {
+  if (actor !== "phillip" && actor !== "rodrigo" && actor !== "admin") {
+    throw new Error("Solo Phillip o Rodrigo corrigen una presentación");
+  }
+  if (!isUuid(id)) {
+    throw new Error("No encontramos esa presentación");
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("producto_presentaciones").select("*").eq("id", id).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error("No encontramos esa presentación");
+  }
+  const payload: Record<string, unknown> = { updated_at: new Date().toISOString(), ...columnasPresentacionExtra(body) };
+  if ("unidades" in body || "unidadesPorPresentacion" in body) {
+    const unidades = num(body.unidades ?? body.unidadesPorPresentacion);
+    if (unidades == null || !(unidades > 0) || unidades > 100000) {
+      throw new Error("Las unidades por empaque tienen que ser mayores que cero");
+    }
+    payload.unidades = unidades;
+  }
+  if ("presentacion" in body) {
+    const presentacion = typeof body.presentacion === "string" ? body.presentacion.trim().toLowerCase() : "";
+    if (!PRESENTACIONES_GUARDABLES.includes(presentacion as FacturaPresentacion)) {
+      throw new Error("La presentación tiene que ser paquete, caja, fardo u otro");
+    }
+    payload.presentacion = presentacion;
+  }
+  if ("proveedorId" in body) {
+    const proveedorId = typeof body.proveedorId === "string" ? body.proveedorId.trim() : "";
+    if (proveedorId && !isUuid(proveedorId)) {
+      throw new Error("El proveedor no es válido");
+    }
+    payload.proveedor_id = proveedorId || null;
+  }
+  if ("confirmadoPor" in body) {
+    payload.confirmado_por = text(body.confirmadoPor) ?? actor;
+  }
+  const { error: updateError } = await supabase.from("producto_presentaciones").update(payload).eq("id", id);
+  if (updateError) {
+    throw updateError;
+  }
+  const proveedorId = (payload.proveedor_id as string | null | undefined) ?? (typeof data.proveedor_id === "string" ? data.proveedor_id : null);
+  if (payload.es_presentacion_compra === true && proveedorId) {
+    await supabase.from("producto_presentaciones").update({ es_presentacion_compra: false }).eq("producto_id", data.producto_id).eq("proveedor_id", proveedorId).neq("id", id);
+    await supabase.from("producto_proveedor").upsert(
+      { producto_id: data.producto_id, proveedor_id: proveedorId, presentacion_compra_id: id, activo: true },
+      { onConflict: "producto_id,proveedor_id" }
+    );
+  }
+  await registrarCambios("presentacion", id, actor, { unidades: num(data.unidades), presentacion: data.presentacion, codigoBarras: text(data.codigo_barras), esPresentacionCompra: data.es_presentacion_compra === true }, { unidades: payload.unidades ?? num(data.unidades), presentacion: payload.presentacion ?? data.presentacion, codigoBarras: payload.codigo_barras ?? text(data.codigo_barras), esPresentacionCompra: payload.es_presentacion_compra === true });
+  const lista = await listarPresentaciones({ productoId: String(data.producto_id) });
+  return lista.find((item) => item.id === id) ?? null;
+}
+
+export async function borrarPresentacion(id: string, actor: Actor) {
+  if (actor !== "phillip" && actor !== "rodrigo" && actor !== "admin") {
+    throw new Error("Solo Phillip o Rodrigo quitan una presentación");
+  }
+  if (!isUuid(id)) {
+    throw new Error("No encontramos esa presentación");
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("producto_presentaciones").select("id, producto_id, presentacion, unidades").eq("id", id).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error("No encontramos esa presentación");
+  }
+  const { error: deleteError } = await supabase.from("producto_presentaciones").delete().eq("id", id);
+  if (deleteError) {
+    throw deleteError;
+  }
+  await registrarCambios("presentacion", id, actor, { presentacion: data.presentacion, unidades: num(data.unidades) }, { presentacion: null, unidades: null });
 }

@@ -24,6 +24,7 @@ const SECCIONES = [
   { id: "precio", label: "Precio" },
   { id: "compras", label: "Compras" },
   { id: "presentaciones", label: "Presentaciones" },
+  { id: "ficha", label: "Ficha" },
   { id: "propuestas", label: "Combos y promos" },
 ];
 
@@ -602,6 +603,68 @@ function Editor({
               </li>
             ))}
           </ul>
+        )}
+      </Seccion>
+
+      <Seccion id="ficha" titulo="Ficha">
+        {!detalle.ficha ? (
+          <p className="text-sm text-brand-muted">La ficha de contenido, fotos y proveedores todavía no está disponible.</p>
+        ) : (
+          <div className="space-y-4">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Dato label="Contenido" value={detalle.ficha.contenido == null ? null : `${detalle.ficha.contenido} ${detalle.ficha.unidadContenido ?? ""}`.trim()} />
+              <Dato label="Forma de venta" value={detalle.ficha.formaVenta} />
+              <Dato label="Existencia" value={detalle.ficha.existencia == null ? "Sin conteo" : formatoUnidades(detalle.ficha.existencia)} strong />
+              <Dato label="Mínimo" value={detalle.ficha.minimo == null ? null : formatoUnidades(detalle.ficha.minimo)} />
+              <Dato label="Máximo" value={detalle.ficha.maximo == null ? null : formatoUnidades(detalle.ficha.maximo)} />
+              <Dato label="Punto de reorden" value={detalle.ficha.puntoReorden == null ? null : formatoUnidades(detalle.ficha.puntoReorden)} />
+            </dl>
+            <p className="text-sm text-brand-muted">Niveles con fuente {detalle.ficha.fuenteNivel}. El costo de la última compra no incluye ITBIS.</p>
+            {detalle.ficha.notas ? <p className="text-sm">{detalle.ficha.notas}</p> : null}
+            {detalle.ficha.codigosBarras.length > 0 ? (
+              <ul className="flex flex-wrap gap-2">
+                {detalle.ficha.codigosBarras.map((codigo) => (
+                  <li key={codigo.codigo} className="rounded-full bg-[#F3F4F6] px-3 py-1 text-xs font-semibold">
+                    {codigo.tipo}: {codigo.codigo}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {detalle.ficha.fotos.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {detalle.ficha.fotos.map((foto) => (
+                  <figure key={foto.id} className="overflow-hidden rounded-xl bg-[#F7F8F6]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`/api/admin/catalogo/productos/${product.id}/fotos/${foto.id}`} alt={foto.tipo} className="h-28 w-full object-contain" />
+                    <figcaption className="px-2 py-1 text-xs text-brand-muted">
+                      {foto.tipo} · {fechaCorta(foto.fecha)}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            ) : null}
+            {detalle.ficha.proveedores.length > 0 ? (
+              <ul className="divide-y divide-[#E7EBE4]">
+                {detalle.ficha.proveedores.map((item) => (
+                  <li key={item.id} className="py-2.5 text-sm">
+                    <p className="font-semibold">
+                      {item.nombre}
+                      {item.principal ? " · principal" : ""}
+                      {item.activo ? "" : " · inactivo"}
+                    </p>
+                    <p className="text-brand-muted">
+                      {[item.codigoProveedor ? `Código ${item.codigoProveedor}` : null, item.ultimoCosto == null ? null : formatPrice(item.ultimoCosto), item.ultimaCompraEn ? fechaCorta(item.ultimaCompraEn) : null]
+                        .filter(Boolean)
+                        .join(" · ") || "Sin código ni costo"}
+                    </p>
+                    {item.descripcionesFactura.length > 0 ? <p className="mt-1 text-brand-muted">En factura: {item.descripcionesFactura.join(", ")}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-brand-muted">Ningún proveedor tiene este producto en su ficha.</p>
+            )}
+          </div>
         )}
       </Seccion>
 

@@ -145,9 +145,13 @@ export async function listAgentCaja(range: AgentRange) {
   };
 }
 
-function faltaColumnaTasa(error: { message?: string; details?: string } | null): boolean {
+function faltaColumna(error: { message?: string; details?: string } | null, columna: string): boolean {
   const text = `${error?.message ?? ""} ${error?.details ?? ""}`.toLowerCase();
-  return text.includes("tasa_itbis");
+  return text.includes(columna);
+}
+
+function faltaColumnaTasa(error: { message?: string; details?: string } | null): boolean {
+  return faltaColumna(error, "tasa_itbis");
 }
 
 type FilaCatalogo = {
@@ -160,6 +164,7 @@ type FilaCatalogo = {
   codigo_odoo: string | null;
   codigo_barras: string | null;
   activo: boolean | null;
+  existencia?: number | string | null;
 };
 
 /** La tasa guardada sale tal cual. 0 no se convierte en 18. */
@@ -176,7 +181,7 @@ export function productoAgenteCatalogo(row: FilaCatalogo, conTasa: boolean) {
     codigoOdoo: row.codigo_odoo ? String(row.codigo_odoo) : null,
     codigoBarras: row.codigo_barras ? String(row.codigo_barras) : null,
     activo: Boolean(row.activo),
-    stock: null,
+    stock: row.existencia == null || row.existencia === "" ? null : toMoney(row.existencia),
   };
 }
 
@@ -199,7 +204,7 @@ export async function listAgentCatalogo(search: URLSearchParams) {
       return filtrar(
         supabase
           .from("products")
-          .select("id, nombre, marca, categoria, precio, tasa_itbis, codigo_odoo, codigo_barras, activo")
+          .select("id, nombre, marca, categoria, precio, tasa_itbis, codigo_odoo, codigo_barras, activo, existencia")
           .order("id", { ascending: true })
           .limit(PAGE_SIZE + 1),
       );
@@ -214,6 +219,11 @@ export async function listAgentCatalogo(search: URLSearchParams) {
   };
   let conTasa = true;
   let { data, error } = await leer(true);
+  if (error && faltaColumna(error, "existencia")) {
+    ({ data, error } = await filtrar(
+      supabase.from("products").select("id, nombre, marca, categoria, precio, tasa_itbis, codigo_odoo, codigo_barras, activo").order("id", { ascending: true }).limit(PAGE_SIZE + 1),
+    ));
+  }
   if (error && faltaColumnaTasa(error)) {
     conTasa = false;
     ({ data, error } = await leer(false));
@@ -225,7 +235,7 @@ export async function listAgentCatalogo(search: URLSearchParams) {
   const page = rows.slice(0, PAGE_SIZE);
   const next = rows.length > PAGE_SIZE ? String(page[page.length - 1]?.id ?? "") : null;
   return {
-    nota: "El catálogo no guarda existencias. activo indica si el producto se ofrece. precio es el de venta e incluye ITBIS. tasaItbis y tasa_itbis son la misma tasa: 0, 16 o 18. Si la columna todavía no está en la base, vienen en null. El costo no viaja aquí.",
+    nota: "stock es la existencia en unidades de venta cuando ya hubo un conteo o un ajuste; si no, es null. activo indica si el producto se ofrece. precio es el de venta e incluye ITBIS. tasaItbis y tasa_itbis son la misma tasa: 0, 16 o 18. Si la columna todavía no está en la base, vienen en null. El costo no viaja aquí.",
     productos: page.map((row) => productoAgenteCatalogo(row, conTasa)),
     nextCursor: next || null,
   };

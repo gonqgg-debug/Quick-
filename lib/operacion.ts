@@ -5,6 +5,7 @@ import { ligarPago, quitarPago } from "@/lib/factura-pagos";
 import { getFactura } from "@/lib/facturas";
 import type { FacturaDetalle } from "@/lib/facturas-shared";
 import { cantidadRecibidaDe, isUuid, leerRecepcion } from "@/lib/facturas-shared";
+import { aplicarRecepcionFactura } from "@/lib/inventario";
 import { isDayKey, todayDayKey } from "@/lib/local-day";
 import { toMoney } from "@/lib/money";
 import {
@@ -169,7 +170,21 @@ export async function guardarRecepcion(idOrClave: string, body: Record<string, u
     }
   }
   await supabase.from("facturas").update({ updated_at: ahora }).eq("id", factura.id);
-  return requireFactura(factura.id);
+  const actualizada = await requireFactura(factura.id);
+  await aplicarRecepcionFactura({
+    facturaId: actualizada.id,
+    proveedorId: actualizada.proveedorId,
+    cuando: actualizada.fechaEmision ?? ahora,
+    actor: quien,
+    lineas: actualizada.lineas.map((linea) => ({
+      id: linea.id,
+      productoId: linea.productoId,
+      recepcion: linea.recepcion,
+      cantidadRecibida: linea.cantidadRecibida,
+      costoUnitario: linea.costoUnitario,
+    })),
+  });
+  return actualizada;
 }
 
 export async function marcarCompraPersonal(

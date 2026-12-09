@@ -59,11 +59,39 @@ export type AdminCatalogPresentacion = {
   proveedor: string | null;
 };
 
+export type AdminFichaProducto = {
+  contenido: number | null;
+  unidadContenido: string | null;
+  formaVenta: string;
+  notas: string | null;
+  minimo: number | null;
+  maximo: number | null;
+  puntoReorden: number | null;
+  fuenteNivel: string;
+  existencia: number | null;
+  contadoEn: string | null;
+  codigosBarras: Array<{ codigo: string; tipo: string; presentacionId: string | null }>;
+  fotos: Array<{ id: string; tipo: string; fecha: string; nombre: string | null; mime: string }>;
+  proveedores: Array<{
+    id: string;
+    proveedorId: string;
+    nombre: string;
+    principal: boolean;
+    codigoProveedor: string | null;
+    descripcionesFactura: string[];
+    ultimoCosto: number | null;
+    ultimaCompraEn: string | null;
+    activo: boolean;
+    presentacionCompraId: string | null;
+  }>;
+};
+
 export type AdminCatalogProductDetalle = {
   product: AdminCatalogProduct;
   compra: AdminCatalogCompra | null;
   presentaciones: AdminCatalogPresentacion[];
   categories: string[];
+  ficha: AdminFichaProducto | null;
 };
 
 export type AdminCatalogConteos = {

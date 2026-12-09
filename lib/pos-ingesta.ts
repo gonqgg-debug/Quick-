@@ -1,3 +1,5 @@
+import { esEsquemaPendiente } from "@/lib/fichas-shared";
+import { aplicarVentasPos } from "@/lib/inventario";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 import { TIENDA_DEFAULT, parseLimit, type PosNormalizado } from "@/lib/pos-domain";
 
@@ -31,7 +33,17 @@ export async function ingestarPosSesion(payload: PosNormalizado): Promise<Ingest
   if (!data || typeof data !== "object") {
     throw new Error("La ingesta no respondió");
   }
-  return data as IngestaRespuesta;
+  const respuesta = data as IngestaRespuesta;
+  if (respuesta.sesion) {
+    try {
+      await aplicarVentasPos(payload.tienda, respuesta.sesion.odooId);
+    } catch (error) {
+      if (!esEsquemaPendiente(error)) {
+        throw error;
+      }
+    }
+  }
+  return respuesta;
 }
 
 export async function listarSesionesCargadas(input: { desde: string | null; cursor: number | null; limit: number }) {

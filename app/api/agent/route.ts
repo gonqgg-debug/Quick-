@@ -5,6 +5,7 @@ import { CONSULTAS_MILES } from "@/lib/miles-domain";
 import { MILES_AGENT_ENDPOINTS, MILES_BASE_URL, MILES_LIMITES, MILES_NOTA_APEX } from "@/lib/miles-api";
 import { EXPANSION_AGENT_ENDPOINTS } from "@/lib/expansion-shared";
 import { FACTURAS_AGENT_ENDPOINTS } from "@/lib/facturas-shared";
+import { FICHAS_AGENT_ENDPOINTS } from "@/lib/fichas-shared";
 import { OPERACION_AGENT_ENDPOINTS } from "@/lib/operacion-shared";
 import { POS_AGENT_ENDPOINTS } from "@/lib/pos-domain";
 
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
       firma: "Todos los eventos salen con el header X-Quick-Signature: t=<unix>,v1=<hex>. v1 es HMAC-SHA256 de `${timestamp}.${body}` con AGENT_WEBHOOK_SECRET (mínimo 16 caracteres). El secreto vive en el servidor y esta respuesta no lo incluye. El POST también manda Authorization: Bearer <AGENT_WEBHOOK_KEY>, distinta del secreto de la firma. Si el secreto no está, el evento no se envía.",
       eventos: [...AGENT_EVENT_TYPES],
     },
-    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. El catálogo no tiene existencias. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
+    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Los teléfonos de un contacto de proveedor solo salen en /api/agent/proveedores, y solo los ven Rodrigo y Phillip. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. stock del catálogo es la existencia en unidades de venta después de un conteo o un ajuste; si no hubo, es null. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Rodrigo escribe fichas, proveedores, inventario y pedidos. Phillip escribe fichas, presentaciones y alias, y lee el resto. Un bot no aprueba pedidos: lo hace una persona en el panel. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
     endpoints: [
       { method: "GET", path: "/api/agent/metas?fecha=YYYY-MM-DD", describe: "Meta del día (la misma que Hoy) y la venta de esa fecha, en cuanto está guardada. Trae metaAcumulada a la fecha y deficit (meta acumulada menos ventas; positivo si va por debajo). Con mes=YYYY-MM devuelve cada día del mes y el acumulado hasta hoy." },
       { method: "GET", path: "/api/agent/ventas?fecha=YYYY-MM-DD", describe: "Ventas diarias de un día, o from y to (máximo 93 días)" },
@@ -49,10 +50,10 @@ export async function GET(request: NextRequest) {
       { method: "GET", path: "/api/agent/compras/{id}", describe: "Una compra, con medio de pago, movimiento y el historial de quién cambió qué." },
       { method: "PATCH", path: "/api/agent/compras/{id}", describe: "Rodrigo corrige monto, ncf, rnc, fecha o proveedor (proveedorId o proveedorNombre). Para marcarla pagada manda pagado true, medio (caja chica, caja fuerte o transferencia), pagadoEn y ledgerId (salida de caja) o movimientoId (débito del banco). Queda quién cambió cada campo." },
       { method: "GET", path: "/api/agent/compras/{id}/captura", describe: "Descarga la captura de esa factura" },
-      { method: "GET", path: "/api/agent/proveedores?q=", describe: "Proveedores con RNC y empaques (presentación y unidades por producto). q busca por nombre o RNC." },
+      { method: "GET", path: "/api/agent/proveedores?q=", describe: "Proveedores con RNC, empaques, calendario y contactos. q busca por nombre o RNC. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip." },
       { method: "POST", path: "/api/agent/proveedores", describe: "Rodrigo crea un proveedor sin pasar por el panel. JSON: nombre, rnc, tieneCredito, diasCredito, formaPago (efectivo, transferencia o mixto) y notas." },
       { method: "GET", path: "/api/agent/caja?fecha=YYYY-MM-DD", describe: "Turnos y ledger del rango" },
-      { method: "GET", path: "/api/agent/catalogo?cursor=&q=", describe: "Productos de a 100. Cada uno trae tasaItbis y tasa_itbis (0, 16 o 18; el precio ya incluye ese ITBIS). stock siempre es null." },
+      { method: "GET", path: "/api/agent/catalogo?cursor=&q=", describe: "Productos de a 100. Cada uno trae tasaItbis y tasa_itbis (0, 16 o 18; el precio ya incluye ese ITBIS). stock es la existencia en unidades de venta si ya hubo conteo o ajuste; si no, es null. La ficha completa está en GET /api/agent/catalogo/{id-o-codigoOdoo}." },
       {
         method: "POST",
         path: "/api/agent/catalogo",
@@ -64,6 +65,7 @@ export async function GET(request: NextRequest) {
       ...FACTURAS_AGENT_ENDPOINTS,
       ...OPERACION_AGENT_ENDPOINTS,
       ...EXPANSION_AGENT_ENDPOINTS,
+      ...FICHAS_AGENT_ENDPOINTS,
     ],
   });
 }

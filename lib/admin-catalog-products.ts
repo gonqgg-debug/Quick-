@@ -1,4 +1,5 @@
 import { publishAgentEvent } from "@/lib/agent-events";
+import { fichaParaAdmin } from "@/lib/fichas";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 import { toMoney } from "@/lib/money";
 import { parsePrice } from "@/lib/catalog-import";
@@ -863,10 +864,11 @@ export async function getAdminCatalogProduct(id: string): Promise<AdminCatalogPr
   if (!data) {
     return null;
   }
-  const [resumen, presentaciones, categories] = await Promise.all([
+  const [resumen, presentaciones, categories, ficha] = await Promise.all([
     adjuntarResumen([mapRow(data as ProductRow)]),
     presentacionesDe(id),
     categoriasDe(),
+    fichaParaAdmin(id),
   ]);
   const product = resumen.products[0];
   if (!product) {
@@ -877,6 +879,7 @@ export async function getAdminCatalogProduct(id: string): Promise<AdminCatalogPr
     compra: resumen.compras.get(id) ?? null,
     presentaciones,
     categories,
+    ficha,
   };
 }
 

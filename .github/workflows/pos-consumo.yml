@@ -31,7 +31,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: npm ci
       - name: Pruebas en memoria
-        run: npx tsx scripts/check-pos-consumo.ts
+        run: |
+          npx tsx scripts/check-pos-consumo.ts
+          npx tsx scripts/check-fichas.ts
+          npx tsx scripts/check-facturas.ts
+          npx tsx scripts/check-agent-api.ts
       - name: Pruebas contra Postgres
         run: npx tsx scripts/check-pos-consumo-db.ts
         env:

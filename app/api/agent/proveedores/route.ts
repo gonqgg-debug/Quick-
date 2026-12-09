@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAgentApi, requireAgentRol } from "@/lib/agent-auth";
+import { agentRolFromRequest, requireAgentApi, requireAgentRol } from "@/lib/agent-auth";
 import { createProveedor, listProveedoresAgente, parseProveedorInput, type ProveedorBody } from "@/lib/admin-compras";
+import { adjuntarFichaProveedores } from "@/lib/fichas";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,8 @@ export async function GET(request: NextRequest) {
     return denied;
   }
   try {
-    const proveedores = await listProveedoresAgente(request.nextUrl.searchParams.get("q") ?? "");
+    const rol = (await agentRolFromRequest(request)) ?? "lectura";
+    const proveedores = await adjuntarFichaProveedores(await listProveedoresAgente(request.nextUrl.searchParams.get("q") ?? ""), rol);
     return NextResponse.json({ proveedores });
   } catch (error) {
     console.error("[agent] proveedores", error);

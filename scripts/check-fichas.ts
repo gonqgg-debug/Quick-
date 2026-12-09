@@ -1,0 +1,179 @@
+import { FACTURAS_AGENT_ENDPOINTS } from "../lib/facturas-shared";
+import { FICHAS_AGENT_ENDPOINTS } from "../lib/fichas-shared";
+import {
+  aplicarDelta,
+  cerrarConteo,
+  contactoParaRol,
+  deltaMovimiento,
+  diferencias,
+  estadoPedidoSiguiente,
+  FichaError,
+  fotoRepetida,
+  interpretarLineaConocida,
+  lineaRestaStock,
+  parseCodigosBarras,
+  parseFichaProducto,
+  puedeAprobarPedido,
+  puedeEscribir,
+  puedeVerTelefonos,
+  sugerirCantidad,
+  unidadesContadas,
+} from "../lib/fichas-shared";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+const rutas = [
+  ["PATCH", "/api/agent/catalogo/{id-o-codigoOdoo}"],
+  ["GET", "/api/agent/catalogo/{id-o-codigoOdoo}"],
+  ["POST", "/api/agent/catalogo/{id-o-codigoOdoo}/fotos"],
+  ["GET", "/api/agent/catalogo/{id-o-codigoOdoo}/fotos"],
+  ["GET", "/api/agent/catalogo/{id-o-codigoOdoo}/fotos/{fotoId}"],
+  ["PATCH", "/api/agent/presentaciones/{id}"],
+  ["DELETE", "/api/agent/presentaciones/{id}"],
+  ["GET", "/api/agent/producto-proveedor?productoId=&proveedorId="],
+  ["POST", "/api/agent/producto-proveedor"],
+  ["PATCH", "/api/agent/producto-proveedor/{id}"],
+  ["DELETE", "/api/agent/producto-proveedor/{id}"],
+  ["GET", "/api/agent/proveedores/{id}"],
+  ["PATCH", "/api/agent/proveedores/{id}"],
+  ["POST", "/api/agent/proveedores/{id}/contactos"],
+  ["PATCH", "/api/agent/proveedores/{id}/contactos/{contactoId}"],
+  ["DELETE", "/api/agent/proveedores/{id}/contactos/{contactoId}"],
+  ["POST", "/api/agent/inventario/conteos"],
+  ["POST", "/api/agent/inventario/conteos/{id}/lineas"],
+  ["POST", "/api/agent/inventario/conteos/{id}/cerrar"],
+  ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true"],
+  ["GET", "/api/agent/inventario/movimientos?productoId=&desde=&hasta="],
+  ["POST", "/api/agent/inventario/movimientos"],
+  ["GET", "/api/agent/pedidos/sugerido?proveedorId=&fecha="],
+  ["POST", "/api/agent/pedidos"],
+  ["PATCH", "/api/agent/pedidos/{id}"],
+] as const;
+
+for (const [method, path] of rutas) {
+  const encontrado = FICHAS_AGENT_ENDPOINTS.find((item) => item.method === method && item.path === path);
+  assert(encontrado && encontrado.describe.length > 40, `${method} ${path} tiene que estar en el índice, con un describe`);
+}
+
+assert(
+  FACTURAS_AGENT_ENDPOINTS.some((item) => item.path.includes("candidatos") && item.describe.includes("codigoProveedor") && item.describe.includes("caja")),
+  "los candidatos documentan el código del proveedor y la barra de la caja"
+);
+
+assert(puedeEscribir("rodrigo", "ficha") && puedeEscribir("rodrigo", "proveedor") && puedeEscribir("rodrigo", "inventario") && puedeEscribir("rodrigo", "pedido"), "Rodrigo escribe fichas, proveedores, inventario y pedidos");
+assert(puedeEscribir("phillip", "ficha") && puedeEscribir("phillip", "presentacion") && puedeEscribir("phillip", "alias"), "Phillip escribe fichas, presentaciones y alias");
+assert(!puedeEscribir("phillip", "proveedor") && !puedeEscribir("phillip", "inventario") && !puedeEscribir("phillip", "pedido"), "Phillip no escribe proveedores, inventario ni pedidos");
+assert(!puedeEscribir("boris", "ficha") && !puedeEscribir("fred", "alias") && !puedeEscribir("lectura", "presentacion"), "el resto de los bots solo lee");
+assert(puedeVerTelefonos("rodrigo") && puedeVerTelefonos("phillip") && !puedeVerTelefonos("fred") && !puedeVerTelefonos("lectura"), "el teléfono del contacto lo ven Rodrigo y Phillip");
+
+const contacto = contactoParaRol(
+  { id: "c1", nombre: "Ana", rol: "vendedor", lineasMarcas: "lácteos", principal: true, telefono: "8095550000", whatsapp: "8095550001" },
+  "fred"
+);
+assert(!("telefono" in contacto) && !("whatsapp" in contacto) && contacto.nombre === "Ana", "un bot que no es Rodrigo ni Phillip no recibe el teléfono");
+const visible = contactoParaRol(
+  { id: "c1", nombre: "Ana", rol: "vendedor", lineasMarcas: null, principal: false, telefono: "8095550000", whatsapp: null },
+  "phillip"
+);
+assert(visible.telefono === "8095550000", "Phillip sí ve el teléfono en proveedores");
+
+const parcial = parseFichaProducto({ notas: "nevera", formaVenta: "unidad" });
+assert(parcial.patch.notas === "nevera" && parcial.patch.formaVenta === "unidad" && !("contenido" in parcial.patch) && !("precio" in parcial.patch), "el PATCH solo toca los campos enviados");
+let contenidoSinUnidad = false;
+try {
+  parseFichaProducto({ contenido: 500 });
+} catch (error) {
+  contenidoSinUnidad = error instanceof FichaError && error.message.includes("unidadContenido");
+}
+assert(contenidoSinUnidad, "el contenido pide su unidad");
+const conContenido = parseFichaProducto({ contenido: 1, unidadContenido: "L" });
+assert(conContenido.patch.contenido === 1 && conContenido.patch.unidadContenido === "L", "un litro se guarda como L");
+
+let cajaSinPresentacion = false;
+try {
+  parseCodigosBarras([{ codigo: "7463123456789", tipo: "caja" }]);
+} catch (error) {
+  cajaSinPresentacion = error instanceof FichaError;
+}
+assert(cajaSinPresentacion, "un código de caja apunta a una presentación");
+const barras = parseCodigosBarras([
+  { codigo: "7463123456789", tipo: "caja", presentacionId: "11111111-1111-1111-1111-111111111111" },
+  { codigo: "7463123456789", tipo: "caja", presentacionId: "11111111-1111-1111-1111-111111111111" },
+]);
+assert(barras.length === 1, "un código repetido no se duplica");
+assert(fotoRepetida(["abc"], "abc") && !fotoRepetida(["abc"], "def"), "una foto con el mismo hash no se vuelve a guardar");
+
+assert(unidadesContadas({ cantidad: 12, cajas: null, sueltas: null, unidadesPorCaja: null }) === 12, "el conteo en unidades se queda en unidades");
+assert(unidadesContadas({ cantidad: null, cajas: 2, sueltas: 3, unidadesPorCaja: 24 }) === 51, "dos cajas de 24 más 3 sueltas son 51 unidades");
+const conteo = cerrarConteo(40, 36);
+assert(conteo.existencia === 36 && conteo.diferencia === -4, "cerrar el conteo fija la existencia y guarda la diferencia");
+assert(cerrarConteo(null, 10).existencia === 10 && cerrarConteo(null, 10).diferencia === 10, "el primer conteo parte de cero");
+
+let stock: number | null = 10;
+const alta = aplicarDelta(stock, null, 4);
+stock = alta.stock;
+assert(alta.estado === "crear" && stock === 14, "una recepción suma unidades de venta");
+const repetida = aplicarDelta(stock, { cantidad: 4 }, 4);
+assert(repetida.estado === "igual" && repetida.stock === 14, "reenviar la misma recepción no duplica el movimiento");
+const corregida = aplicarDelta(stock, { cantidad: 4 }, 6);
+stock = corregida.stock;
+assert(corregida.estado === "reemplazar" && stock === 16, "si la cantidad recibida cambió, se reemplaza el delta");
+const venta = aplicarDelta(stock, null, deltaMovimiento("venta", 3));
+stock = venta.stock;
+assert(venta.estado === "crear" && stock === 13, "una venta resta unidades");
+const ventaRepetida = aplicarDelta(stock, { cantidad: -3 }, deltaMovimiento("venta", 3));
+assert(ventaRepetida.estado === "igual" && ventaRepetida.stock === 13, "reenviar la sesión POS no vuelve a restar");
+assert(!lineaRestaStock({ productId: null, match: "sin_match" }) && lineaRestaStock({ productId: "p1", match: "match" }), "una venta sin cruce al catálogo no resta");
+assert(aplicarDelta(null, null, 4).stock === null, "sin conteo previo la recepción no inventa una existencia");
+
+const sugerido = sugerirCantidad({ maximo: 50, existencia: 11, unidadesPorCaja: 12, ultimoCosto: 18.5, unidadesVendidas28: 56 });
+assert(sugerido.cajas === 4 && sugerido.unidades === 48 && sugerido.velocidadDiaria === 2 && sugerido.ultimoCosto === 18.5, "el pedido sugerido redondea hacia arriba a la caja y trae el costo y la velocidad");
+assert(sugerirCantidad({ maximo: 10, existencia: 10, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 0 }).cajas === 0, "si ya está en el máximo no se piden cajas");
+assert(sugerirCantidad({ maximo: null, existencia: 2, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 0 }).motivo === "Sin máximo", "sin máximo no se inventa un pedido");
+
+assert(!puedeAprobarPedido("rodrigo") && !puedeAprobarPedido("phillip") && puedeAprobarPedido("persona"), "un bot no aprueba un pedido");
+let botAprueba = false;
+try {
+  estadoPedidoSiguiente("borrador", "aprobado", "rodrigo");
+} catch (error) {
+  botAprueba = error instanceof FichaError && error.status === 403;
+}
+assert(botAprueba, "pasar un pedido a aprobado con un bot responde 403");
+assert(estadoPedidoSiguiente("borrador", "aprobado", "persona") === "aprobado", "una persona sí aprueba el borrador");
+let enviadoSinAprobar = false;
+try {
+  estadoPedidoSiguiente("borrador", "enviado", "rodrigo");
+} catch (error) {
+  enviadoSinAprobar = error instanceof FichaError;
+}
+assert(enviadoSinAprobar, "no se envía un pedido que nadie aprobó");
+
+const conocida = interpretarLineaConocida({
+  descripcion: "Leche entera 1L",
+  alias: ["leche entera 1l"],
+  unidadesEmpaque: 12,
+  presentacion: "caja",
+  cantidadComprada: 3,
+  costoPorPresentacion: 600,
+  unidadesEnLinea: null,
+});
+assert(conocida.ligada && !conocida.pregunta && conocida.unidadesPorPresentacion === 12 && conocida.unidadesTotales === 36 && conocida.costoUnitario === 50, "con alias y presentación de compra la línea queda ligada y en unidades, sin pregunta");
+const nueva = interpretarLineaConocida({
+  descripcion: "Yogurt de guayaba",
+  alias: ["leche entera 1l"],
+  unidadesEmpaque: 12,
+  presentacion: null,
+  cantidadComprada: 1,
+  costoPorPresentacion: 40,
+  unidadesEnLinea: null,
+});
+assert(!nueva.ligada && nueva.pregunta, "un producto que no está en los alias sí queda para preguntar");
+
+const cambios = diferencias({ notas: "vieja", costo: 10 }, { notas: "nueva", costo: 10 });
+assert(cambios.length === 1 && cambios[0]?.campo === "notas" && cambios[0]?.antes === "vieja" && cambios[0]?.despues === "nueva", "el historial guarda el antes y el después de lo que cambió");
+
+console.log("fichas ok");
