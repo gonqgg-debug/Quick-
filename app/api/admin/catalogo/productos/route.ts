@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminApi } from "@/lib/admin-auth";
+import { adminGreetingName, requireAdminApi } from "@/lib/admin-auth";
 import {
+  getAdminCatalogProduct,
   listAdminCatalogProductIds,
   listAdminCatalogProductMeta,
   listAdminCatalogProducts,
@@ -8,6 +9,8 @@ import {
   resumenComercialProductos,
   updateAdminCatalogProduct,
 } from "@/lib/admin-catalog-products";
+import { FichaError } from "@/lib/fichas-shared";
+import { actualizarFichaProducto } from "@/lib/fichas";
 
 export const dynamic = "force-dynamic";
 
@@ -47,33 +50,46 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as {
-      id?: unknown;
-      nombre?: unknown;
-      descripcion?: unknown;
-      marca?: unknown;
-      categoria?: unknown;
-      precio?: unknown;
-      costo?: unknown;
-      tasaItbis?: unknown;
-      activo?: unknown;
-    };
+    const body = (await request.json()) as Record<string, unknown>;
     if (typeof body.id !== "string" || !body.id) {
       return NextResponse.json({ error: "Falta el producto" }, { status: 400 });
     }
-    const product = await updateAdminCatalogProduct({
-      id: body.id,
-      nombre: body.nombre,
-      descripcion: body.descripcion,
-      marca: body.marca,
-      categoria: body.categoria,
-      precio: body.precio,
-      costo: body.costo,
-      tasaItbis: body.tasaItbis,
-      activo: body.activo,
-    });
-    return NextResponse.json({ product });
+    const clasicos = ["nombre", "descripcion", "marca", "categoria", "precio", "costo", "tasaItbis", "activo"] as const;
+    const ficha = ["codigoOdoo", "codigoBarras", "contenido", "unidadContenido", "formaVenta", "notas", "minimo", "maximo", "puntoReorden", "fuenteNivel", "fuente", "codigosBarras"] as const;
+    if (clasicos.some((key) => key in body)) {
+      await updateAdminCatalogProduct({
+        id: body.id,
+        nombre: body.nombre,
+        descripcion: body.descripcion,
+        marca: body.marca,
+        categoria: body.categoria,
+        precio: body.precio,
+        costo: body.costo,
+        tasaItbis: body.tasaItbis,
+        activo: body.activo,
+      });
+    }
+    const fichaBody: Record<string, unknown> = {};
+    for (const key of ficha) {
+      if (key in body) {
+        fichaBody[key] = body[key];
+      }
+    }
+    if (Object.keys(fichaBody).length > 0) {
+      await actualizarFichaProducto(body.id, fichaBody, adminGreetingName(auth));
+    }
+    if (!clasicos.some((key) => key in body) && Object.keys(fichaBody).length === 0) {
+      return NextResponse.json({ error: "Nada que actualizar" }, { status: 400 });
+    }
+    const detalle = await getAdminCatalogProduct(body.id);
+    if (!detalle) {
+      return NextResponse.json({ error: "No encontramos el producto" }, { status: 404 });
+    }
+    return NextResponse.json({ product: detalle.product, detalle });
   } catch (error) {
+    if (error instanceof FichaError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     const message = error instanceof Error ? error.message : "No pudimos guardar";
     console.error("[admin] catalog product update", error);
     return NextResponse.json({ error: message }, { status: 400 });

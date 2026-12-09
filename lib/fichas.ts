@@ -229,9 +229,21 @@ export async function actualizarFichaProducto(clave: string, body: Record<string
   );
   const payload = payloadProducto(patch);
   const supabase = getSupabaseAdminClient();
+  if (patch.codigoOdoo) {
+    const { data: ocupado, error: ocupadoError } = await supabase.from("products").select("id").eq("codigo_odoo", patch.codigoOdoo).maybeSingle();
+    if (ocupadoError) {
+      throw ocupadoError;
+    }
+    if (ocupado?.id && String(ocupado.id) !== id) {
+      throw new FichaError("Ese código de Odoo ya está en otro producto", 409);
+    }
+  }
   if (Object.keys(payload).length) {
     const { error } = await supabase.from("products").update(payload).eq("id", id);
     if (error) {
+      if ((error as { code?: string }).code === "23505" && /codigo_odoo/i.test(error.message)) {
+        throw new FichaError("Ese código de Odoo ya está en otro producto", 409);
+      }
       throw error;
     }
   }
@@ -256,6 +268,7 @@ function planoProducto(producto: ReturnType<typeof mapProducto>): Record<string,
     precio: producto.precio,
     tasaItbis: producto.tasaItbis,
     codigoBarras: producto.codigoBarras,
+    codigoOdoo: producto.codigoOdoo,
     costo: producto.costo,
     contenido: producto.contenido,
     unidadContenido: producto.unidadContenido,
@@ -284,6 +297,9 @@ function payloadProducto(patch: FichaProductoPatch): Record<string, unknown> {
   }
   if (patch.codigoBarras !== undefined) {
     payload.codigo_barras = patch.codigoBarras;
+  }
+  if (patch.codigoOdoo !== undefined) {
+    payload.codigo_odoo = patch.codigoOdoo;
   }
   if (patch.tasaItbis !== undefined) {
     payload.tasa_itbis = patch.tasaItbis;

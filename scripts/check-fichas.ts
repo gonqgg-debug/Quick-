@@ -92,6 +92,14 @@ try {
 assert(contenidoSinUnidad, "el contenido pide su unidad");
 const conContenido = parseFichaProducto({ contenido: 1, unidadContenido: "L" });
 assert(conContenido.patch.contenido === 1 && conContenido.patch.unidadContenido === "L", "un litro se guarda como L");
+const odoo = parseFichaProducto({ codigoOdoo: "  OD-12 " });
+assert(odoo.patch.codigoOdoo === "OD-12" && !("nombre" in odoo.patch), "el código de Odoo se puede corregir sin tocar el resto");
+const odooVacio = parseFichaProducto({ codigoOdoo: "" });
+assert(odooVacio.patch.codigoOdoo === null, "un código de Odoo vacío se quita");
+assert(
+  FICHAS_AGENT_ENDPOINTS.some((item) => item.method === "PATCH" && item.path.includes("catalogo") && item.describe.includes("codigoOdoo")),
+  "el índice dice que el código de Odoo se puede cambiar"
+);
 
 let cajaSinPresentacion = false;
 try {

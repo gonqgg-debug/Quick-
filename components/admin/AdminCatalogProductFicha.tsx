@@ -165,6 +165,17 @@ function Editor({
   const [tasa, setTasa] = useState(product.tasaItbis === 0 || product.tasaItbis === 16 ? String(product.tasaItbis) : "18");
   const [costoManual, setCostoManual] = useState(product.costoManual == null ? "" : String(product.costoManual));
   const [activo, setActivo] = useState(product.activo);
+  const [codigoOdoo, setCodigoOdoo] = useState(product.codigoOdoo ?? "");
+  const [codigoBarras, setCodigoBarras] = useState(product.codigoBarras ?? "");
+  const ficha = detalle.ficha;
+  const [contenido, setContenido] = useState(ficha?.contenido == null ? "" : String(ficha.contenido));
+  const [unidadContenido, setUnidadContenido] = useState(ficha?.unidadContenido ?? "");
+  const [formaVenta, setFormaVenta] = useState<string>(ficha?.formaVenta === "peso" || ficha?.formaVenta === "granel" ? ficha.formaVenta : "unidad");
+  const [notas, setNotas] = useState(ficha?.notas ?? "");
+  const [minimo, setMinimo] = useState(ficha?.minimo == null ? "" : String(ficha.minimo));
+  const [maximo, setMaximo] = useState(ficha?.maximo == null ? "" : String(ficha.maximo));
+  const [puntoReorden, setPuntoReorden] = useState(ficha?.puntoReorden == null ? "" : String(ficha.puntoReorden));
+  const [fuenteNivel, setFuenteNivel] = useState<string>(ficha?.fuenteNivel === "calculado" ? "calculado" : "manual");
   const [fotoUrl, setFotoUrl] = useState(product.fotoUrl);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -188,7 +199,19 @@ function Editor({
     (precioNumero == null ? precio.trim() !== String(product.precio) : precioNumero !== product.precio) ||
     activo !== product.activo ||
     costoDistinto ||
-    tasa !== (product.tasaItbis === 0 || product.tasaItbis === 16 ? String(product.tasaItbis) : "18");
+    tasa !== (product.tasaItbis === 0 || product.tasaItbis === 16 ? String(product.tasaItbis) : "18") ||
+    codigoOdoo.trim() !== (product.codigoOdoo ?? "") ||
+    codigoBarras.trim() !== (product.codigoBarras ?? "") ||
+    (ficha != null && (
+      contenido.trim() !== (ficha.contenido == null ? "" : String(ficha.contenido)) ||
+      unidadContenido !== (ficha.unidadContenido ?? "") ||
+      formaVenta !== (ficha.formaVenta === "peso" || ficha.formaVenta === "granel" ? ficha.formaVenta : "unidad") ||
+      notas.trim() !== (ficha.notas ?? "") ||
+      minimo.trim() !== (ficha.minimo == null ? "" : String(ficha.minimo)) ||
+      maximo.trim() !== (ficha.maximo == null ? "" : String(ficha.maximo)) ||
+      puntoReorden.trim() !== (ficha.puntoReorden == null ? "" : String(ficha.puntoReorden)) ||
+      fuenteNivel !== (ficha.fuenteNivel === "calculado" ? "calculado" : "manual")
+    ));
 
   useEffect(() => {
     return () => {
@@ -298,6 +321,18 @@ function Editor({
       setError("Costo inválido");
       return;
     }
+    if ((contenido.trim() === "") !== (unidadContenido === "")) {
+      setError("El contenido y la unidad van juntos");
+      return;
+    }
+    if (contenido.trim() && !(Number(contenido) > 0)) {
+      setError("El contenido tiene que ser un número mayor que cero");
+      return;
+    }
+    if ([minimo, maximo, puntoReorden].some((valor) => valor.trim() !== "" && !(Number(valor) >= 0))) {
+      setError("Mínimo, máximo y punto de reorden tienen que ser cero o más");
+      return;
+    }
     if (product.activo && !activo && !window.confirm("Este producto dejará de verse en el catálogo público. ¿Desactivar?")) {
       return;
     }
@@ -342,25 +377,61 @@ function Editor({
       if (activo !== product.activo) {
         patch.activo = activo;
       }
-      let nextProduct = { ...product, fotoUrl: nextFoto };
-      if (Object.keys(patch).length > 1) {
-        const response = await fetch("/api/admin/catalogo/productos", {
-          method: "PATCH",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        });
-        const payload = (await response.json().catch(() => null)) as { product?: AdminCatalogProductDetalle["product"]; error?: string } | null;
-        if (!response.ok || !payload?.product) {
-          throw new Error(payload?.error || "No pudimos guardar");
+      if (codigoOdoo.trim() !== (product.codigoOdoo ?? "")) {
+        patch.codigoOdoo = codigoOdoo.trim() || null;
+      }
+      if (codigoBarras.trim() !== (product.codigoBarras ?? "")) {
+        patch.codigoBarras = codigoBarras.trim() || null;
+      }
+      if (ficha) {
+        const contenidoOriginal = ficha.contenido == null ? "" : String(ficha.contenido);
+        const unidadOriginal = ficha.unidadContenido ?? "";
+        if (contenido.trim() !== contenidoOriginal || unidadContenido !== unidadOriginal) {
+          patch.contenido = contenido.trim() === "" ? null : Number(contenido);
+          patch.unidadContenido = unidadContenido || null;
         }
-        nextProduct = { ...payload.product, fotoUrl: nextFoto || payload.product.fotoUrl };
+        const formaOriginal = ficha.formaVenta === "peso" || ficha.formaVenta === "granel" ? ficha.formaVenta : "unidad";
+        if (formaVenta !== formaOriginal) {
+          patch.formaVenta = formaVenta;
+        }
+        if (notas.trim() !== (ficha.notas ?? "")) {
+          patch.notas = notas.trim() || null;
+        }
+        if (minimo.trim() !== (ficha.minimo == null ? "" : String(ficha.minimo))) {
+          patch.minimo = minimo.trim() === "" ? null : Number(minimo);
+        }
+        if (maximo.trim() !== (ficha.maximo == null ? "" : String(ficha.maximo))) {
+          patch.maximo = maximo.trim() === "" ? null : Number(maximo);
+        }
+        if (puntoReorden.trim() !== (ficha.puntoReorden == null ? "" : String(ficha.puntoReorden))) {
+          patch.puntoReorden = puntoReorden.trim() === "" ? null : Number(puntoReorden);
+        }
+        if (fuenteNivel !== (ficha.fuenteNivel === "calculado" ? "calculado" : "manual")) {
+          patch.fuenteNivel = fuenteNivel;
+        }
+      }
+      let nextDetalle = detalle;
+      if (Object.keys(patch).length > 1 || imageFile) {
+        if (Object.keys(patch).length > 1) {
+          const response = await fetch("/api/admin/catalogo/productos", {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(patch),
+          });
+          const payload = (await response.json().catch(() => null)) as { detalle?: AdminCatalogProductDetalle; product?: AdminCatalogProductDetalle["product"]; error?: string } | null;
+          if (!response.ok || !payload?.product) {
+            throw new Error(payload?.error || "No pudimos guardar");
+          }
+          nextDetalle = payload.detalle ?? { ...detalle, product: payload.product };
+          nextDetalle = { ...nextDetalle, product: { ...nextDetalle.product, fotoUrl: nextFoto || nextDetalle.product.fotoUrl } };
+        }
       }
       setFotoUrl(nextFoto);
       setImageFile(null);
       setImagePreview(null);
       setSaved(true);
-      onSaved({ ...detalle, product: nextProduct });
+      onSaved(nextDetalle);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "No pudimos guardar");
     } finally {
@@ -420,7 +491,7 @@ function Editor({
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-2xl font-bold leading-tight">{nombre.trim() || product.nombre}</h1>
-            <p className="mt-1 text-sm text-brand-muted">{lineaSecundaria({ ...product, marca: marca.trim() || null, categoria: categoriaResuelta || product.categoria }) || "Sin marca ni código"}</p>
+            <p className="mt-1 text-sm text-brand-muted">{lineaSecundaria({ ...product, marca: marca.trim() || null, categoria: categoriaResuelta || product.categoria, codigoOdoo: codigoOdoo.trim() || null, codigoBarras: codigoBarras.trim() || null }) || "Sin marca ni código"}</p>
             <div className="mt-2 flex flex-wrap gap-1">
               <EstadoProducto activo={activo} />
               <MargenProducto margen={margenVista} />
@@ -496,10 +567,14 @@ function Editor({
             Descripción
             <AdminTextarea rows={4} value={descripcion} onChange={(event) => { setDescripcion(event.target.value); setSaved(false); }} />
           </label>
-          <dl className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
-            <Dato label="Código Odoo" value={product.codigoOdoo} />
-            <Dato label="Código de barras" value={product.codigoBarras} />
-          </dl>
+          <label className={adminLabelClass}>
+            Código de Odoo
+            <AdminInput value={codigoOdoo} onChange={(event) => { setCodigoOdoo(event.target.value); setSaved(false); }} placeholder="El de Odoo" />
+          </label>
+          <label className={adminLabelClass}>
+            Código de barras
+            <AdminInput value={codigoBarras} onChange={(event) => { setCodigoBarras(event.target.value); setSaved(false); }} placeholder="El de la unidad" />
+          </label>
         </div>
         <div className="mt-4 flex items-center justify-between">
           <p className="text-sm font-semibold">{activo ? "Visible en el catálogo" : "Oculto del catálogo"}</p>
@@ -608,19 +683,63 @@ function Editor({
 
       <Seccion id="ficha" titulo="Ficha">
         {!detalle.ficha ? (
-          <p className="text-sm text-brand-muted">La ficha de contenido, fotos y proveedores todavía no está disponible.</p>
+          <p className="text-sm text-brand-muted">La ficha de contenido, fotos y proveedores todavía no está disponible. El código de Odoo se edita en Datos.</p>
         ) : (
           <div className="space-y-4">
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <Dato label="Contenido" value={detalle.ficha.contenido == null ? null : `${detalle.ficha.contenido} ${detalle.ficha.unidadContenido ?? ""}`.trim()} />
-              <Dato label="Forma de venta" value={detalle.ficha.formaVenta} />
-              <Dato label="Existencia" value={detalle.ficha.existencia == null ? "Sin conteo" : formatoUnidades(detalle.ficha.existencia)} strong />
-              <Dato label="Mínimo" value={detalle.ficha.minimo == null ? null : formatoUnidades(detalle.ficha.minimo)} />
-              <Dato label="Máximo" value={detalle.ficha.maximo == null ? null : formatoUnidades(detalle.ficha.maximo)} />
-              <Dato label="Punto de reorden" value={detalle.ficha.puntoReorden == null ? null : formatoUnidades(detalle.ficha.puntoReorden)} />
-            </dl>
-            <p className="text-sm text-brand-muted">Niveles con fuente {detalle.ficha.fuenteNivel}. El costo de la última compra no incluye ITBIS.</p>
-            {detalle.ficha.notas ? <p className="text-sm">{detalle.ficha.notas}</p> : null}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className={adminLabelClass}>
+                Contenido
+                <AdminInput inputMode="decimal" value={contenido} placeholder="Vacío para quitarlo" onChange={(event) => { setContenido(event.target.value); setSaved(false); }} />
+              </label>
+              <label className={adminLabelClass}>
+                Unidad
+                <AdminSelect value={unidadContenido} onChange={(event) => { setUnidadContenido(event.target.value); setSaved(false); }}>
+                  <option value="">Sin unidad</option>
+                  <option value="ml">ml</option>
+                  <option value="L">L</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="oz">oz</option>
+                  <option value="lb">lb</option>
+                  <option value="unidades">unidades</option>
+                </AdminSelect>
+              </label>
+              <label className={adminLabelClass}>
+                Forma de venta
+                <AdminSelect value={formaVenta} onChange={(event) => { setFormaVenta(event.target.value); setSaved(false); }}>
+                  <option value="unidad">unidad</option>
+                  <option value="peso">peso</option>
+                  <option value="granel">granel</option>
+                </AdminSelect>
+              </label>
+              <label className={adminLabelClass}>
+                Mínimo
+                <AdminInput inputMode="decimal" value={minimo} placeholder="Vacío para quitarlo" onChange={(event) => { setMinimo(event.target.value); setSaved(false); }} />
+              </label>
+              <label className={adminLabelClass}>
+                Máximo
+                <AdminInput inputMode="decimal" value={maximo} placeholder="Vacío para quitarlo" onChange={(event) => { setMaximo(event.target.value); setSaved(false); }} />
+              </label>
+              <label className={adminLabelClass}>
+                Punto de reorden
+                <AdminInput inputMode="decimal" value={puntoReorden} placeholder="Vacío para quitarlo" onChange={(event) => { setPuntoReorden(event.target.value); setSaved(false); }} />
+              </label>
+              <label className={adminLabelClass}>
+                Fuente de los niveles
+                <AdminSelect value={fuenteNivel} onChange={(event) => { setFuenteNivel(event.target.value); setSaved(false); }}>
+                  <option value="manual">manual</option>
+                  <option value="calculado">calculado</option>
+                </AdminSelect>
+              </label>
+              <dl className="contents">
+                <Dato label="Existencia" value={detalle.ficha.existencia == null ? "Sin conteo" : formatoUnidades(detalle.ficha.existencia)} strong />
+              </dl>
+            </div>
+            <label className={adminLabelClass}>
+              Notas
+              <AdminTextarea rows={3} value={notas} onChange={(event) => { setNotas(event.target.value); setSaved(false); }} />
+            </label>
+            <p className="text-sm text-brand-muted">El costo de la última compra no incluye ITBIS. La existencia la fija el conteo.</p>
             {detalle.ficha.codigosBarras.length > 0 ? (
               <ul className="flex flex-wrap gap-2">
                 {detalle.ficha.codigosBarras.map((codigo) => (

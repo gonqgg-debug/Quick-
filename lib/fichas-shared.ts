@@ -182,6 +182,7 @@ export type FichaProductoPatch = {
   categoria?: string;
   marca?: string | null;
   codigoBarras?: string | null;
+  codigoOdoo?: string | null;
   costo?: number | null;
   tasaItbis?: 0 | 16 | 18;
 };
@@ -272,6 +273,17 @@ export function parseFichaProducto(body: Record<string, unknown>): { patch: Fich
   }
   if ("codigoBarras" in body) {
     patch.codigoBarras = body.codigoBarras == null || body.codigoBarras === "" ? null : texto(body.codigoBarras, 32);
+  }
+  if ("codigoOdoo" in body) {
+    if (body.codigoOdoo == null || body.codigoOdoo === "") {
+      patch.codigoOdoo = null;
+    } else if (typeof body.codigoOdoo !== "string" || !body.codigoOdoo.trim()) {
+      throw new FichaError("El código de Odoo no es válido");
+    } else if (body.codigoOdoo.trim().length > 80) {
+      throw new FichaError("El código de Odoo es demasiado largo");
+    } else {
+      patch.codigoOdoo = body.codigoOdoo.trim();
+    }
   }
   if ("costo" in body) {
     if (body.costo == null || body.costo === "") {
@@ -783,7 +795,7 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "PATCH",
     path: "/api/agent/catalogo/{id-o-codigoOdoo}",
     describe:
-      "Rodrigo o Phillip cambian solo los campos enviados. contenido y unidadContenido (ml, L, g, kg, oz, lb o unidades) van juntos. formaVenta: unidad, peso o granel. codigosBarras reemplaza los adicionales: [{ codigo, tipo: unidad|empaque|caja, presentacionId }]. Un código de caja apunta a una presentación. notas, minimo, maximo, puntoReorden y fuente (manual o calculado). También nombre, precio, categoria, marca, codigoBarras, costo (sin ITBIS) y tasaItbis (0, 16 o 18). Queda el historial y se emite producto.actualizado.",
+      "Rodrigo o Phillip cambian solo los campos enviados. codigoOdoo se puede corregir; si ya está en otro producto, responde 409. contenido y unidadContenido (ml, L, g, kg, oz, lb o unidades) van juntos. formaVenta: unidad, peso o granel. codigosBarras reemplaza los adicionales: [{ codigo, tipo: unidad|empaque|caja, presentacionId }]. Un código de caja apunta a una presentación. notas, minimo, maximo, puntoReorden y fuente (manual o calculado). También nombre, precio, categoria, marca, codigoBarras, costo (sin ITBIS) y tasaItbis (0, 16 o 18). Queda el historial y se emite producto.actualizado.",
   },
   {
     method: "GET",
