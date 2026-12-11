@@ -25,8 +25,23 @@ const SECCIONES = [
   { id: "compras", label: "Compras" },
   { id: "presentaciones", label: "Presentaciones" },
   { id: "ficha", label: "Ficha" },
+  { id: "referencia", label: "Referencia" },
   { id: "propuestas", label: "Combos y promos" },
 ];
+
+const ETIQUETA_TIPO: Record<string, string> = {
+  frente: "frente",
+  barras: "barras",
+  etiqueta: "etiqueta",
+  empaque: "empaque o caja",
+  estante: "estante",
+};
+
+const ETIQUETA_ORIGEN: Record<string, string> = {
+  conteo: "conteo",
+  factura: "factura",
+  recepcion: "recepción",
+};
 
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 const PHOTO_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
@@ -784,6 +799,40 @@ function Editor({
               <p className="text-sm text-brand-muted">Ningún proveedor tiene este producto en su ficha.</p>
             )}
           </div>
+        )}
+      </Seccion>
+
+      <Seccion id="referencia" titulo="Fotos internas">
+        <p className="text-sm text-brand-muted">
+          Referencia para conteos y facturas. No salen en la tienda, no reemplazan la foto del catálogo y no cuentan en la ficha.
+        </p>
+        {(detalle.fotosInternas ?? []).length > 0 ? (
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {detalle.fotosInternas.map((foto) => (
+              <figure key={foto.id} className="overflow-hidden rounded-xl bg-[#F7F8F6]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/admin/catalogo/productos/${product.id}/fotos-internas/${foto.id}`}
+                  alt={ETIQUETA_TIPO[foto.tipo] ?? foto.tipo}
+                  className="h-28 w-full object-contain"
+                />
+                <figcaption className="space-y-0.5 px-2 py-1.5 text-xs text-brand-muted">
+                  <p>
+                    {ETIQUETA_TIPO[foto.tipo] ?? foto.tipo} · {ETIQUETA_ORIGEN[foto.origen] ?? foto.origen} · {fechaCorta(foto.fecha)}
+                  </p>
+                  <p>{foto.subidoPor}</p>
+                  {foto.nota ? <p>{foto.nota}</p> : null}
+                  {foto.facturaId ? (
+                    <Link href={`/admin/facturas/${foto.facturaId}`} className="font-semibold" style={{ color: brand.blue }}>
+                      Factura
+                    </Link>
+                  ) : null}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-brand-muted">Todavía no hay fotos de referencia. Un agente las sube por la API.</p>
         )}
       </Seccion>
 
