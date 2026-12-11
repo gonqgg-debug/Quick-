@@ -6,6 +6,7 @@ import { MILES_AGENT_ENDPOINTS, MILES_BASE_URL, MILES_LIMITES, MILES_NOTA_APEX }
 import { EXPANSION_AGENT_ENDPOINTS } from "@/lib/expansion-shared";
 import { FACTURAS_AGENT_ENDPOINTS } from "@/lib/facturas-shared";
 import { FICHAS_AGENT_ENDPOINTS } from "@/lib/fichas-shared";
+import { FOTOS_INTERNAS_AGENT_ENDPOINTS } from "@/lib/fotos-internas-shared";
 import { OPERACION_AGENT_ENDPOINTS } from "@/lib/operacion-shared";
 import { POS_AGENT_ENDPOINTS } from "@/lib/pos-domain";
 
@@ -40,7 +41,7 @@ export async function GET(request: NextRequest) {
       firma: "Todos los eventos salen con el header X-Quick-Signature: t=<unix>,v1=<hex>. v1 es HMAC-SHA256 de `${timestamp}.${body}` con AGENT_WEBHOOK_SECRET (mínimo 16 caracteres). El secreto vive en el servidor y esta respuesta no lo incluye. El POST también manda Authorization: Bearer <AGENT_WEBHOOK_KEY>, distinta del secreto de la firma. Si el secreto no está, el evento no se envía.",
       eventos: [...AGENT_EVENT_TYPES],
     },
-    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Los teléfonos de un contacto de proveedor solo salen en /api/agent/proveedores, y solo los ven Rodrigo y Phillip. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. stock del catálogo es la existencia en unidades de venta después de un conteo o un ajuste; si no hubo, es null. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Rodrigo escribe fichas, proveedores, inventario y pedidos. Phillip escribe fichas, presentaciones y alias, y lee el resto. Un bot no aprueba pedidos: lo hace una persona en el panel. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
+    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Los teléfonos de un contacto de proveedor solo salen en /api/agent/proveedores, y solo los ven Rodrigo y Phillip. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. stock del catálogo es la existencia en unidades de venta después de un conteo o un ajuste; si no hubo, es null. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Rodrigo escribe fichas, proveedores, inventario y pedidos. Phillip escribe fichas, presentaciones y alias, y lee el resto. Un bot no aprueba pedidos: lo hace una persona en el panel. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. Las fotos internas de un producto son solo de referencia: cualquier token de agente puede subirlas, listarlas y borrarlas, y no cambian la foto del catálogo ni la ficha ni salen en la tienda. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
     endpoints: [
       { method: "GET", path: "/api/agent/metas?fecha=YYYY-MM-DD", describe: "Meta del día (la misma que Hoy) y la venta de esa fecha, en cuanto está guardada. Trae metaAcumulada a la fecha y deficit (meta acumulada menos ventas; positivo si va por debajo). Con mes=YYYY-MM devuelve cada día del mes y el acumulado hasta hoy." },
       { method: "GET", path: "/api/agent/ventas?fecha=YYYY-MM-DD", describe: "Ventas diarias de un día, o from y to (máximo 93 días)" },
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
       ...OPERACION_AGENT_ENDPOINTS,
       ...EXPANSION_AGENT_ENDPOINTS,
       ...FICHAS_AGENT_ENDPOINTS,
+      ...FOTOS_INTERNAS_AGENT_ENDPOINTS,
     ],
   });
 }
