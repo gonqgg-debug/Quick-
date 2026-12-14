@@ -23,6 +23,7 @@ import {
   puedeVerTelefonos,
   sugerirCantidad,
   unidadesContadas,
+  unidadesDePedido,
 } from "../lib/fichas-shared";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -102,6 +103,21 @@ const odoo = parseFichaProducto({ codigoOdoo: "  OD-12 " });
 assert(odoo.patch.codigoOdoo === "OD-12" && !("nombre" in odoo.patch), "el código de Odoo se puede corregir sin tocar el resto");
 const odooVacio = parseFichaProducto({ codigoOdoo: "" });
 assert(odooVacio.patch.codigoOdoo === null, "un código de Odoo vacío se quita");
+const multiplo = parseFichaProducto({ multiplo: 24 });
+assert(multiplo.patch.multiploPedido === 24, "el múltiplo de pedido se edita en la ficha");
+assert(unidadesDePedido(24, 12) === 24 && unidadesDePedido(null, 12) === 12, "el múltiplo del producto gana sobre la presentación");
+assert(
+  FICHAS_AGENT_ENDPOINTS.some((item) => item.method === "GET" && item.path === "/api/agent/inventario/conteos?estado="),
+  "se puede listar los conteos"
+);
+assert(
+  FICHAS_AGENT_ENDPOINTS.some((item) => item.method === "GET" && item.path === "/api/agent/inventario/conteos/{id}"),
+  "se puede leer un conteo con su preview"
+);
+assert(
+  FICHAS_AGENT_ENDPOINTS.some((item) => item.method === "DELETE" && item.path === "/api/agent/catalogo/{id}/fotos/{fotoId}"),
+  "se puede borrar una foto de catálogo"
+);
 assert(
   FICHAS_AGENT_ENDPOINTS.some((item) => item.method === "PATCH" && item.path.includes("catalogo") && item.describe.includes("codigoOdoo")),
   "el índice dice que el código de Odoo se puede cambiar"

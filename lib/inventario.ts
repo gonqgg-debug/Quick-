@@ -402,6 +402,63 @@ export async function guardarLineasConteo(sesionId: string, lineas: readonly Lin
   return guardadas;
 }
 
+export async function reconciliarExistencia(productoId: string): Promise<number> {
+  const suma = existenciaDeMovimientos((await cantidadesDe(productoId)).map((item) => item.cantidad));
+  await escribirExistencia(productoId, suma, false);
+  return suma;
+}
+
+function mapSesion(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    estado: String(row.estado),
+    abiertoPor: text(row.abierto_por),
+    abiertoEn: text(row.abierto_en),
+    contadoEn: text(row.contado_en) ?? text(row.abierto_en),
+    cerradoPor: text(row.cerrado_por),
+    cerradoEn: text(row.cerrado_en),
+    notas: text(row.notas),
+  };
+}
+
+export async function listarConteos(estado: string | null) {
+  const filtro = estado ? estado.trim().toLowerCase() : "";
+  if (filtro && filtro !== "abierta" && filtro !== "cerrada") {
+    throw new FichaError("El estado tiene que ser abierta o cerrada");
+  }
+  const supabase = getSupabaseAdminClient();
+  let query = supabase
+    .from("inventario_sesiones")
+    .select("id, estado, abierto_por, abierto_en, contado_en, cerrado_por, cerrado_en, notas")
+    .order("abierto_en", { ascending: false })
+    .limit(50);
+  if (filtro) {
+    query = query.eq("estado", filtro);
+  }
+  const { data, error } = await query;
+  if (error) {
+    throw error;
+  }
+  return (data ?? []).map((row) => mapSesion(row as Record<string, unknown>));
+}
+
+export async function leerConteo(sesionId: string) {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("inventario_sesiones")
+    .select("id, estado, abierto_por, abierto_en, contado_en, cerrado_por, cerrado_en, notas")
+    .eq("id", sesionId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new FichaError("No encontramos ese conteo", 404);
+  }
+  const preview = await previsualizarConteo(sesionId);
+  return { conteo: mapSesion(data as Record<string, unknown>), preview };
+}
+
 export async function previsualizarConteo(sesionId: string) {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase.from("inventario_sesiones").select("id, contado_en, abierto_en").eq("id", sesionId).maybeSingle();

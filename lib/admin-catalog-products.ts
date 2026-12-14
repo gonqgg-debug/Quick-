@@ -1,5 +1,7 @@
 import { publishAgentEvent } from "@/lib/agent-events";
 import { fichaParaAdmin } from "@/lib/fichas";
+import { listarFotosInternas } from "@/lib/fotos-internas";
+import { esEsquemaPendiente } from "@/lib/fichas-shared";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 import { toMoney } from "@/lib/money";
 import { parsePrice } from "@/lib/catalog-import";
@@ -864,11 +866,12 @@ export async function getAdminCatalogProduct(id: string): Promise<AdminCatalogPr
   if (!data) {
     return null;
   }
-  const [resumen, presentaciones, categories, ficha] = await Promise.all([
+  const [resumen, presentaciones, categories, ficha, fotosInternas] = await Promise.all([
     adjuntarResumen([mapRow(data as ProductRow)]),
     presentacionesDe(id),
     categoriasDe(),
     fichaParaAdmin(id),
+    fotosInternasDe(id),
   ]);
   const product = resumen.products[0];
   if (!product) {
@@ -880,7 +883,29 @@ export async function getAdminCatalogProduct(id: string): Promise<AdminCatalogPr
     presentaciones,
     categories,
     ficha,
+    fotosInternas,
   };
+}
+
+async function fotosInternasDe(id: string) {
+  try {
+    const fotos = await listarFotosInternas(id);
+    return fotos.map((foto) => ({
+      id: foto.id,
+      tipo: foto.tipo,
+      fecha: foto.fecha,
+      origen: foto.origen,
+      subidoPor: foto.subidoPor,
+      nota: foto.nota,
+      conteoId: foto.conteoId,
+      facturaId: foto.facturaId,
+    }));
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return [];
+    }
+    throw error;
+  }
 }
 
 export async function fetchAdminCatalogProductsForExport(

@@ -119,7 +119,7 @@ export async function resolverProductoId(clave: string): Promise<string> {
 type ProductoRow = Record<string, unknown>;
 
 const PRODUCTO_FICHA =
-  "id, nombre, descripcion, marca, categoria, precio, tasa_itbis, codigo_odoo, codigo_barras, activo, costo_manual, contenido, unidad_contenido, forma_venta, notas, minimo, maximo, punto_reorden, nivel_fuente, existencia, existencia_contada_en";
+  "id, nombre, descripcion, marca, categoria, precio, tasa_itbis, codigo_odoo, codigo_barras, activo, costo_manual, contenido, unidad_contenido, forma_venta, notas, minimo, maximo, multiplo_pedido, punto_reorden, nivel_fuente, existencia, existencia_contada_en";
 
 function mapProducto(row: ProductoRow) {
   return {
@@ -140,6 +140,7 @@ function mapProducto(row: ProductoRow) {
     notas: text(row.notas),
     minimo: num(row.minimo),
     maximo: num(row.maximo),
+    multiploPedido: num(row.multiplo_pedido),
     puntoReorden: num(row.punto_reorden),
     fuenteNivel: (text(row.nivel_fuente) ?? "manual") as FuenteNivel,
     existencia: num(row.existencia),
@@ -327,6 +328,9 @@ function payloadProducto(patch: FichaProductoPatch): Record<string, unknown> {
   if (patch.maximo !== undefined) {
     payload.maximo = patch.maximo;
   }
+  if (patch.multiploPedido !== undefined) {
+    payload.multiplo_pedido = patch.multiploPedido;
+  }
   if (patch.puntoReorden !== undefined) {
     payload.punto_reorden = patch.puntoReorden;
   }
@@ -509,6 +513,31 @@ export function prepararFotoBytes(bytes: Uint8Array, mime: string | null) {
     throw new FichaError("La foto tiene que ser JPG, PNG o WebP");
   }
   return { bytes, mime: detectado, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+export async function borrarFotoProducto(clave: string, fotoId: string): Promise<void> {
+  const productoId = await resolverProductoId(clave);
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("producto_fotos").select("id, storage_path, producto_id").eq("id", fotoId).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data || data.producto_id !== productoId) {
+    throw new FichaError("No encontramos esa foto", 404);
+  }
+  const { error: deleteError } = await supabase.from("producto_fotos").delete().eq("id", fotoId).eq("producto_id", productoId);
+  if (deleteError) {
+    throw deleteError;
+  }
+  const path = typeof data.storage_path === "string" ? data.storage_path : "";
+  if (path) {
+    await supabase.storage.from(FOTO_BUCKET).remove([path]);
+    const producto = await supabase.from("products").select("foto_url").eq("id", productoId).maybeSingle();
+    const fotoUrl = producto.data && typeof producto.data.foto_url === "string" ? producto.data.foto_url : "";
+    if (fotoUrl.includes(path)) {
+      await supabase.from("products").update({ foto_url: null }).eq("id", productoId);
+    }
+  }
 }
 
 export async function abrirFotoProducto(clave: string, fotoId: string): Promise<{ bytes: Uint8Array; mime: string; nombre: string }> {

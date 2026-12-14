@@ -1,4 +1,4 @@
-import { FichaError, puedeAprobarPedido, restarDias, sugerirCantidad, type EstadoPedido } from "@/lib/fichas-shared";
+import { FichaError, puedeAprobarPedido, restarDias, sugerirCantidad, unidadesDePedido, type EstadoPedido } from "@/lib/fichas-shared";
 import { isUuid } from "@/lib/facturas-shared";
 import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
@@ -39,7 +39,7 @@ export async function pedidoSugerido(proveedorId: string, fecha: string): Promis
   const supabase = getSupabaseAdminClient();
   const { data: relaciones, error } = await supabase
     .from("producto_proveedor")
-    .select("producto_id, presentacion_compra_id, ultimo_costo, products(nombre, existencia, maximo)")
+    .select("producto_id, presentacion_compra_id, ultimo_costo, products(nombre, existencia, maximo, multiplo_pedido)")
     .eq("proveedor_id", proveedorId)
     .eq("activo", true)
     .limit(1000);
@@ -65,12 +65,12 @@ export async function pedidoSugerido(proveedorId: string, fecha: string): Promis
   const ventas = await ventas28(productoIds, fecha);
   return filas.map((row) => {
     const producto = Array.isArray(row.products) ? row.products[0] : row.products;
-    const record = (producto ?? {}) as { nombre?: unknown; existencia?: unknown; maximo?: unknown };
+    const record = (producto ?? {}) as { nombre?: unknown; existencia?: unknown; maximo?: unknown; multiplo_pedido?: unknown };
     const presentacion = presentaciones.get(text(row.presentacion_compra_id) ?? "");
     const sugerido = sugerirCantidad({
       maximo: num(record.maximo),
       existencia: num(record.existencia),
-      unidadesPorCaja: presentacion?.unidades ?? null,
+      unidadesPorCaja: unidadesDePedido(num(record.multiplo_pedido), presentacion?.unidades ?? null),
       ultimoCosto: num(row.ultimo_costo),
       unidadesVendidas28: ventas.get(String(row.producto_id)) ?? 0,
     });

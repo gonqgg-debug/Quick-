@@ -175,6 +175,7 @@ export type FichaProductoPatch = {
   notas?: string | null;
   minimo?: number | null;
   maximo?: number | null;
+  multiploPedido?: number | null;
   puntoReorden?: number | null;
   fuenteNivel?: FuenteNivel;
   nombre?: string;
@@ -238,6 +239,18 @@ export function parseFichaProducto(body: Record<string, unknown>): { patch: Fich
   }
   if ("puntoReorden" in body) {
     patch.puntoReorden = leerNivel(body.puntoReorden, "El punto de reorden");
+  }
+  if ("multiploPedido" in body || "multiplo" in body) {
+    const raw = "multiploPedido" in body ? body.multiploPedido : body.multiplo;
+    if (raw == null || raw === "") {
+      patch.multiploPedido = null;
+    } else {
+      const multiplo = numero(raw);
+      if (multiplo == null || !(multiplo > 0)) {
+        throw new FichaError("El múltiplo de pedido tiene que ser mayor que cero");
+      }
+      patch.multiploPedido = multiplo;
+    }
   }
   if ("fuente" in body || "fuenteNivel" in body) {
     const raw = "fuenteNivel" in body ? body.fuenteNivel : body.fuente;
@@ -821,6 +834,17 @@ export type SugeridoLinea = {
   motivo: string | null;
 };
 
+/** El múltiplo escrito en el producto gana; si no hay, se usa la presentación de compra. */
+export function unidadesDePedido(multiplo: number | null, unidadesPresentacion: number | null): number | null {
+  if (multiplo != null && multiplo > 0) {
+    return multiplo;
+  }
+  if (unidadesPresentacion != null && unidadesPresentacion > 0) {
+    return unidadesPresentacion;
+  }
+  return null;
+}
+
 /** Máximo menos existencia, redondeado hacia arriba a la presentación de compra. */
 export function sugerirCantidad(input: {
   maximo: number | null;
@@ -944,7 +968,7 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "PATCH",
     path: "/api/agent/catalogo/{id-o-codigoOdoo}",
     describe:
-      "Rodrigo o Phillip cambian solo los campos enviados. codigoOdoo se puede corregir; si ya está en otro producto, responde 409. contenido y unidadContenido (ml, L, g, kg, oz, lb o unidades) van juntos. formaVenta: unidad, peso o granel. codigosBarras reemplaza los adicionales: [{ codigo, tipo: unidad|empaque|caja, presentacionId }]. Un código de caja apunta a una presentación. notas, minimo, maximo, puntoReorden y fuente (manual o calculado). También nombre, precio, categoria, marca, codigoBarras, costo (sin ITBIS) y tasaItbis (0, 16 o 18). Queda el historial y se emite producto.actualizado.",
+      "Rodrigo o Phillip cambian solo los campos enviados. codigoOdoo se puede corregir; si ya está en otro producto, responde 409. contenido y unidadContenido (ml, L, g, kg, oz, lb o unidades) van juntos. formaVenta: unidad, peso o granel. codigosBarras reemplaza los adicionales: [{ codigo, tipo: unidad|empaque|caja, presentacionId }]. Un código de caja apunta a una presentación. notas, minimo, maximo, multiploPedido (unidades por caja, mayor que cero), puntoReorden y fuente (manual o calculado). También nombre, precio, categoria, marca, codigoBarras, costo (sin ITBIS) y tasaItbis (0, 16 o 18). Queda el historial y se emite producto.actualizado.",
   },
   {
     method: "GET",
@@ -961,6 +985,11 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/catalogo/{id-o-codigoOdoo}/fotos/{fotoId}",
     describe: "Descarga la foto. JPG, PNG o WebP. La misma ruta sirve para verla en la ficha.",
+  },
+  {
+    method: "DELETE",
+    path: "/api/agent/catalogo/{id}/fotos/{fotoId}",
+    describe: "Rodrigo o Phillip borran una foto de la ficha del catálogo. No toca la galería interna ni la foto pública de la tienda si es otra imagen.",
   },
   {
     method: "PATCH",
@@ -1032,6 +1061,18 @@ export const FICHAS_AGENT_ENDPOINTS = [
     path: "/api/agent/inventario/conteos",
     describe:
       "Rodrigo abre un conteo. JSON opcional: notas, contadoEn (fecha y hora; sin zona se lee en Santo Domingo) y lineas [{ productoId, anaquel, deposito }]. Null en anaquel o depósito significa que no se contó; 0 significa que se contó y no hay. Responde el preview de la diferencia contra el stock teórico a esa hora y no lo aplica. Para aplicarlo, cierra el conteo.",
+  },
+  {
+    method: "GET",
+    path: "/api/agent/inventario/conteos?estado=",
+    describe:
+      "Lista los conteos, los más recientes primero. estado puede ser abierta o cerrada. Cada uno trae quién lo abrió, la hora del conteo y si ya se aplicó.",
+  },
+  {
+    method: "GET",
+    path: "/api/agent/inventario/conteos/{id}",
+    describe:
+      "Un conteo con el preview de las diferencias contra el stock teórico a esa hora. No lo aplica. Las líneas sin anaquel o sin depósito salen como pendientes.",
   },
   {
     method: "POST",

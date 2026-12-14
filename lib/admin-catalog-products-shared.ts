@@ -86,12 +86,24 @@ export type AdminFichaProducto = {
   }>;
 };
 
+export type AdminFotoInterna = {
+  id: string;
+  tipo: string;
+  fecha: string;
+  origen: string;
+  subidoPor: string;
+  nota: string | null;
+  conteoId: string | null;
+  facturaId: string | null;
+};
+
 export type AdminCatalogProductDetalle = {
   product: AdminCatalogProduct;
   compra: AdminCatalogCompra | null;
   presentaciones: AdminCatalogPresentacion[];
   categories: string[];
   ficha: AdminFichaProducto | null;
+  fotosInternas: AdminFotoInterna[];
 };
 
 export type AdminCatalogConteos = {
