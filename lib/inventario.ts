@@ -1,13 +1,16 @@
-import { actualizarCostoRecepcion, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId } from "@/lib/fichas";
+import { actualizarCostoRecepcion, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
 import {
-  aplicarDelta,
-  cerrarConteo,
   deltaMovimiento,
+  diferenciaConteo,
   esEsquemaPendiente,
+  existenciaDeMovimientos,
   FichaError,
   lineaRestaStock,
   redondear,
+  teoricaAlMomento,
   unidadesContadas,
+  unidadesDeRecepcion,
+  type LineaConteoEntrada,
   type TipoMovimiento,
   type UbicacionConteo,
 } from "@/lib/fichas-shared";
@@ -80,9 +83,22 @@ async function escribirExistencia(productoId: string, existencia: number | null,
   }
 }
 
+async function cantidadesDe(productoId: string): Promise<Array<{ cantidad: number; ocurridoEn: string; id: string }>> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("existencias_movimientos").select("id, cantidad, ocurrido_en, creado_en, idempotencia").eq("producto_id", productoId);
+  if (error) {
+    throw error;
+  }
+  return (data ?? []).map((row) => ({
+    id: String(row.idempotencia ?? row.id),
+    cantidad: num(row.cantidad) ?? 0,
+    ocurridoEn: String(row.ocurrido_en ?? row.creado_en ?? ""),
+  }));
+}
+
 /**
  * Un movimiento con la misma idempotencia y la misma cantidad no vuelve a mover la existencia.
- * Si la cantidad cambió, se reemplaza el delta.
+ * Si la cantidad cambió, se reemplaza el delta. La existencia queda en la suma de los movimientos.
  */
 export async function aplicarMovimiento(input: {
   productoId: string;
@@ -95,28 +111,30 @@ export async function aplicarMovimiento(input: {
   refId: string;
   actor: string;
   notas: string | null;
+  ocurridoEn?: string | null;
 }): Promise<{ estado: "crear" | "igual" | "reemplazar"; existencia: number | null }> {
   const previo = await movimientoPorClave(input.idempotencia);
   const actual = await existenciaDe(input.productoId);
-  const fija = input.tipo === "conteo" || input.tipo === "ajuste";
+  const fija = input.tipo === "ajuste";
   if (previo) {
     const igual = fija ? previo.cantidadFijada === input.fijada : Math.abs(previo.cantidad - input.delta) < 0.0005;
     if (igual) {
+      if (actual == null) {
+        const suma = existenciaDeMovimientos((await cantidadesDe(input.productoId)).map((item) => item.cantidad));
+        await escribirExistencia(input.productoId, suma, false);
+        return { estado: "igual", existencia: suma };
+      }
       return { estado: "igual", existencia: actual };
     }
   }
-  let existencia: number | null;
-  if (fija) {
-    existencia = input.fijada;
-  } else {
-    const aplicado = aplicarDelta(actual, previo ? { cantidad: previo.cantidad } : null, input.delta);
-    existencia = aplicado.stock;
-  }
+  const otros = (await cantidadesDe(input.productoId)).filter((item) => item.id !== input.idempotencia);
+  const cantidad = fija ? redondear((input.fijada ?? 0) - existenciaDeMovimientos(otros.map((item) => item.cantidad)), 3) : input.delta;
+  const existencia = existenciaDeMovimientos([...otros.map((item) => item.cantidad), cantidad]);
   const supabase = getSupabaseAdminClient();
   const row = {
     producto_id: input.productoId,
     tipo: input.tipo,
-    cantidad: fija ? redondear((input.fijada ?? 0) - (actual ?? 0), 3) : input.delta,
+    cantidad,
     cantidad_fijada: input.fijada,
     existencia_despues: existencia,
     ref_tipo: input.refTipo,
@@ -125,6 +143,7 @@ export async function aplicarMovimiento(input: {
     idempotencia: input.idempotencia,
     actor: input.actor,
     notas: input.notas,
+    ocurrido_en: input.ocurridoEn ?? new Date().toISOString(),
   };
   if (previo) {
     const { error } = await supabase.from("existencias_movimientos").update(row).eq("id", previo.id);
@@ -141,18 +160,62 @@ export async function aplicarMovimiento(input: {
     }
   }
   await escribirExistencia(input.productoId, existencia, input.tipo === "conteo");
-  if (fija || input.tipo === "merma" || input.tipo === "consumo_interno" || input.tipo === "devolucion") {
-    await registrarCambios("inventario", input.productoId, input.actor, { existencia: actual, tipo: previo?.tipo ?? null }, { existencia, tipo: input.tipo, delta: input.delta });
+  let existenciaFinal = existencia;
+  if (input.tipo !== "conteo") {
+    existenciaFinal = await reajustarConteosPosteriores(input.productoId, input.ocurridoEn ?? new Date().toISOString());
   }
-  return { estado: previo ? "reemplazar" : "crear", existencia };
+  if (fija || input.tipo === "conteo" || input.tipo === "merma" || input.tipo === "consumo_interno" || input.tipo === "devolucion") {
+    await registrarCambios("inventario", input.productoId, input.actor, { existencia: actual, tipo: previo?.tipo ?? null }, { existencia: existenciaFinal, tipo: input.tipo, delta: cantidad });
+  }
+  return { estado: previo ? "reemplazar" : "crear", existencia: existenciaFinal };
 }
 
-export async function abrirConteo(actor: string, notas: string | null) {
+/** Una venta o recepción anterior a un conteo cambia el teórico de ese conteo. El ajuste se recalcula para que las ventas posteriores sigan restando encima. */
+async function reajustarConteosPosteriores(productoId: string, desdeIso: string): Promise<number> {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
+    .from("existencias_movimientos")
+    .select("id, idempotencia, ocurrido_en, creado_en, cantidad, cantidad_fijada")
+    .eq("producto_id", productoId)
+    .eq("tipo", "conteo");
+  if (error) {
+    throw error;
+  }
+  const desde = Date.parse(desdeIso);
+  for (const row of data ?? []) {
+    const cuando = String(row.ocurrido_en ?? row.creado_en ?? "");
+    const momento = Date.parse(cuando);
+    if (Number.isNaN(momento) || (!Number.isNaN(desde) && momento < desde)) {
+      continue;
+    }
+    const fijada = num(row.cantidad_fijada);
+    if (fijada == null) {
+      continue;
+    }
+    const idempotencia = String(row.idempotencia ?? "");
+    const movimientos = await cantidadesDe(productoId);
+    const teorica = teoricaAlMomento(movimientos, cuando, idempotencia);
+    const delta = redondear(fijada - teorica, 3);
+    if (Math.abs(delta - (num(row.cantidad) ?? 0)) < 0.0005) {
+      continue;
+    }
+    const { error: updateError } = await supabase.from("existencias_movimientos").update({ cantidad: delta }).eq("id", row.id);
+    if (updateError) {
+      throw updateError;
+    }
+  }
+  const suma = existenciaDeMovimientos((await cantidadesDe(productoId)).map((item) => item.cantidad));
+  await escribirExistencia(productoId, suma, false);
+  return suma;
+}
+
+export async function abrirConteo(actor: string, notas: string | null, contadoEn: string | null = null) {
+  const supabase = getSupabaseAdminClient();
+  const cuando = contadoEn ?? new Date().toISOString();
+  const { data, error } = await supabase
     .from("inventario_sesiones")
-    .insert({ abierto_por: actor, notas, estado: "abierta" })
-    .select("id, estado, abierto_por, abierto_en, notas")
+    .insert({ abierto_por: actor, notas, estado: "abierta", contado_en: cuando })
+    .select("id, estado, abierto_por, abierto_en, notas, contado_en")
     .single();
   if (error || !data) {
     throw error ?? new FichaError("No pudimos abrir el conteo");
@@ -162,6 +225,7 @@ export async function abrirConteo(actor: string, notas: string | null) {
     estado: String(data.estado),
     abiertoPor: String(data.abierto_por),
     abiertoEn: String(data.abierto_en),
+    contadoEn: text(data.contado_en) ?? cuando,
     notas: text(data.notas),
   };
 }
@@ -189,8 +253,8 @@ export async function agregarLineaConteo(sesionId: string, body: Record<string, 
   }
   const idProducto = await resolverProductoId(productoId);
   const ubicacion = typeof body.ubicacion === "string" ? body.ubicacion.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") : "";
-  if (ubicacion !== "almacen" && ubicacion !== "gondola" && ubicacion !== "nevera") {
-    throw new FichaError("La ubicación tiene que ser almacen, gondola o nevera");
+  if (ubicacion !== "almacen" && ubicacion !== "gondola" && ubicacion !== "nevera" && ubicacion !== "anaquel" && ubicacion !== "deposito") {
+    throw new FichaError("La ubicación tiene que ser anaquel, deposito, almacen, gondola o nevera");
   }
   const presentacionId = typeof body.presentacionId === "string" && body.presentacionId.trim() ? body.presentacionId.trim() : null;
   let unidadesPorCaja = num(body.unidadesPorCaja);
@@ -205,12 +269,15 @@ export async function agregarLineaConteo(sesionId: string, body: Record<string, 
     }
     unidadesPorCaja = num(data.unidades);
   }
-  const cantidad = unidadesContadas({
-    cantidad: num(body.cantidad),
-    cajas: num(body.cajas),
-    sueltas: num(body.sueltas),
-    unidadesPorCaja,
-  });
+  const sinContar = (ubicacion === "anaquel" || ubicacion === "deposito") && (body.cantidad == null || body.cantidad === "");
+  const cantidad = sinContar
+    ? null
+    : unidadesContadas({
+        cantidad: num(body.cantidad),
+        cajas: num(body.cajas),
+        sueltas: num(body.sueltas),
+        unidadesPorCaja,
+      });
   let fotoId = typeof body.fotoId === "string" && body.fotoId.trim() ? body.fotoId.trim() : null;
   if (!fotoId && typeof body.fotoBase64 === "string" && body.fotoBase64.trim()) {
     const preparada = prepararFoto(body.fotoBase64, typeof body.mime === "string" ? body.mime : null);
@@ -262,9 +329,95 @@ export async function agregarLineaConteo(sesionId: string, body: Record<string, 
   };
 }
 
+const UBICACIONES_NUEVAS = new Set(["anaquel", "deposito"]);
+
+type PreviewLinea = {
+  productoId: string;
+  anaquel: number | null;
+  deposito: number | null;
+  teorica: number;
+  contada: number | null;
+  diferencia: number | null;
+  aplica: boolean;
+  motivo: string | null;
+};
+
+async function evaluarConteo(sesionId: string, contadoEn: string): Promise<PreviewLinea[]> {
+  const supabase = getSupabaseAdminClient();
+  const { data: lineas, error } = await supabase.from("inventario_sesion_lineas").select("producto_id, ubicacion, cantidad").eq("sesion_id", sesionId);
+  if (error) {
+    throw error;
+  }
+  const porProducto = new Map<string, Array<{ ubicacion: string; cantidad: number | null }>>();
+  for (const linea of lineas ?? []) {
+    const productoId = String(linea.producto_id);
+    const lista = porProducto.get(productoId) ?? [];
+    lista.push({ ubicacion: String(linea.ubicacion), cantidad: num(linea.cantidad) });
+    porProducto.set(productoId, lista);
+  }
+  const preview: PreviewLinea[] = [];
+  for (const [productoId, ubicaciones] of Array.from(porProducto.entries())) {
+    const movimientos = await cantidadesDe(productoId);
+    const teorica = teoricaAlMomento(movimientos, contadoEn, `conteo:${sesionId}:${productoId}`);
+    const usaAnaquel = ubicaciones.some((item) => UBICACIONES_NUEVAS.has(item.ubicacion));
+    if (usaAnaquel) {
+      const anaquel = ubicaciones.find((item) => item.ubicacion === "anaquel")?.cantidad ?? null;
+      const deposito = ubicaciones.find((item) => item.ubicacion === "deposito")?.cantidad ?? null;
+      const decision = diferenciaConteo({ teorica, anaquel, deposito });
+      preview.push({ productoId, anaquel, deposito, teorica, contada: decision.contada, diferencia: decision.diferencia, aplica: decision.aplica, motivo: decision.motivo });
+      continue;
+    }
+    const contada = redondear(
+      ubicaciones.reduce((total, item) => total + (item.cantidad ?? 0), 0),
+      3
+    );
+    preview.push({
+      productoId,
+      anaquel: null,
+      deposito: null,
+      teorica,
+      contada,
+      diferencia: redondear(contada - teorica, 3),
+      aplica: true,
+      motivo: null,
+    });
+  }
+  return preview;
+}
+
+export async function guardarLineasConteo(sesionId: string, lineas: readonly LineaConteoEntrada[], actor: string) {
+  await sesionAbierta(sesionId);
+  const guardadas = [];
+  for (const linea of lineas) {
+    const productoId = await resolverProductoId(linea.productoId);
+    for (const ubicacion of ["anaquel", "deposito"] as const) {
+      const escrita = await agregarLineaConteo(
+        sesionId,
+        { productoId, ubicacion, cantidad: linea[ubicacion] },
+        actor
+      );
+      guardadas.push(escrita);
+    }
+  }
+  return guardadas;
+}
+
+export async function previsualizarConteo(sesionId: string) {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("inventario_sesiones").select("id, contado_en, abierto_en").eq("id", sesionId).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new FichaError("No encontramos ese conteo", 404);
+  }
+  const contadoEn = text(data.contado_en) ?? text(data.abierto_en) ?? new Date().toISOString();
+  return evaluarConteo(sesionId, contadoEn);
+}
+
 export async function cerrarConteoSesion(sesionId: string, actor: string) {
   const supabase = getSupabaseAdminClient();
-  const { data: sesion, error: sesionError } = await supabase.from("inventario_sesiones").select("id, estado").eq("id", sesionId).maybeSingle();
+  const { data: sesion, error: sesionError } = await supabase.from("inventario_sesiones").select("id, estado, contado_en, abierto_en").eq("id", sesionId).maybeSingle();
   if (sesionError) {
     throw sesionError;
   }
@@ -272,51 +425,39 @@ export async function cerrarConteoSesion(sesionId: string, actor: string) {
     throw new FichaError("No encontramos ese conteo", 404);
   }
   if (sesion.estado === "cerrada") {
-    return { id: sesionId, estado: "cerrada", repetido: true, ajustes: [] as Array<Record<string, unknown>> };
+    return { id: sesionId, estado: "cerrada", repetido: true, ajustes: [] as PreviewLinea[], pendientes: [] as PreviewLinea[] };
   }
-  const { data: lineas, error: lineasError } = await supabase
-    .from("inventario_sesion_lineas")
-    .select("producto_id, cantidad")
-    .eq("sesion_id", sesionId);
-  if (lineasError) {
-    throw lineasError;
-  }
-  const sumas = new Map<string, number>();
-  for (const linea of lineas ?? []) {
-    const productoId = String(linea.producto_id);
-    sumas.set(productoId, redondear((sumas.get(productoId) ?? 0) + (num(linea.cantidad) ?? 0), 3));
-  }
+  const contadoEn = text(sesion.contado_en) ?? text(sesion.abierto_en) ?? new Date().toISOString();
+  const preview = await evaluarConteo(sesionId, contadoEn);
   const ajustes = [];
+  const pendientes = [];
   const fecha = todayDayKey();
-  for (const [productoId, contada] of Array.from(sumas.entries())) {
-    const teorica = await existenciaDe(productoId);
-    const cerrado = cerrarConteo(teorica, contada);
+  for (const linea of preview) {
+    if (!linea.aplica || linea.contada == null || linea.diferencia == null) {
+      pendientes.push(linea);
+      continue;
+    }
     const aplicado = await aplicarMovimiento({
-      productoId,
+      productoId: linea.productoId,
       tipo: "conteo",
-      delta: cerrado.diferencia,
-      fijada: cerrado.existencia,
-      idempotencia: `conteo:${sesionId}:${productoId}`,
+      delta: linea.diferencia,
+      fijada: linea.contada,
+      idempotencia: `conteo:${sesionId}:${linea.productoId}`,
       grupo: `conteo:${sesionId}`,
       refTipo: "conteo",
       refId: sesionId,
       actor,
-      notas: `diferencia ${cerrado.diferencia}`,
+      notas: `diferencia ${linea.diferencia}`,
+      ocurridoEn: contadoEn,
     });
     const conteo = await supabase.from("inventario_conteos").upsert(
-      { tienda: TIENDA, fecha, product_id: productoId, cantidad: cerrado.existencia, origen: "conteo" },
+      { tienda: TIENDA, fecha, product_id: linea.productoId, cantidad: linea.contada, origen: "conteo" },
       { onConflict: "tienda,fecha,product_id" }
     );
     if (conteo.error && !esEsquemaPendiente(conteo.error)) {
       throw conteo.error;
     }
-    ajustes.push({
-      productoId,
-      teorica: teorica == null ? null : cerrado.teorica,
-      contada: cerrado.existencia,
-      diferencia: cerrado.diferencia,
-      estado: aplicado.estado,
-    });
+    ajustes.push({ ...linea, estado: aplicado.estado });
   }
   const { error } = await supabase
     .from("inventario_sesiones")
@@ -325,20 +466,29 @@ export async function cerrarConteoSesion(sesionId: string, actor: string) {
   if (error) {
     throw error;
   }
-  return { id: sesionId, estado: "cerrada", repetido: false, ajustes };
+  return { id: sesionId, estado: "cerrada", repetido: false, ajustes, pendientes };
 }
 
-export async function listarMovimientos(filtro: { productoId?: string; desde?: string; hasta?: string }) {
+export async function listarMovimientos(filtro: { productoId?: string; desde?: string; hasta?: string; tipo?: string }) {
   const supabase = getSupabaseAdminClient();
-  let query = supabase.from("existencias_movimientos").select("id, producto_id, tipo, cantidad, cantidad_fijada, existencia_despues, ref_tipo, ref_id, actor, notas, creado_en, products(nombre)").order("creado_en", { ascending: false }).limit(500);
+  let query = supabase
+    .from("existencias_movimientos")
+    .select("id, producto_id, tipo, cantidad, cantidad_fijada, existencia_despues, ref_tipo, ref_id, actor, notas, creado_en, ocurrido_en, products(nombre)")
+    .order("ocurrido_en", { ascending: false })
+    .limit(500);
   if (filtro.productoId) {
-    query = query.eq("producto_id", filtro.productoId);
+    const productoId = await resolverProductoId(filtro.productoId);
+    query = query.eq("producto_id", productoId);
+  }
+  if (filtro.tipo) {
+    const tipo = filtro.tipo === "consumoInterno" ? "consumo_interno" : filtro.tipo;
+    query = query.eq("tipo", tipo);
   }
   if (filtro.desde) {
-    query = query.gte("creado_en", `${filtro.desde}T00:00:00.000Z`);
+    query = query.gte("ocurrido_en", `${filtro.desde}T00:00:00.000Z`);
   }
   if (filtro.hasta) {
-    query = query.lte("creado_en", `${filtro.hasta}T23:59:59.999Z`);
+    query = query.lte("ocurrido_en", `${filtro.hasta}T23:59:59.999Z`);
   }
   const { data, error } = await query;
   if (error) {
@@ -363,6 +513,7 @@ function mapMovimiento(row: Record<string, unknown>) {
     actor: text(row.actor),
     notas: text(row.notas),
     creadoEn: text(row.creado_en),
+    ocurridoEn: text(row.ocurrido_en) ?? text(row.creado_en),
   };
 }
 
@@ -480,6 +631,26 @@ function randomId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+async function unidadesParaStock(productoId: string, proveedorId: string | null): Promise<number | null> {
+  if (proveedorId) {
+    const propia = await unidadesPresentacionCompra(productoId, proveedorId);
+    if (propia && propia.unidades > 0) {
+      return propia.unidades;
+    }
+  }
+  const supabase = getSupabaseAdminClient();
+  const general = await supabase.from("producto_presentaciones").select("unidades, es_presentacion_compra").eq("producto_id", productoId).is("proveedor_id", null).limit(10);
+  if (general.error) {
+    if (esEsquemaPendiente(general.error)) {
+      return null;
+    }
+    throw general.error;
+  }
+  const filas = general.data ?? [];
+  const compra = filas.find((row) => row.es_presentacion_compra === true) ?? filas[0];
+  return num(compra?.unidades);
+}
+
 export async function aplicarRecepcionFactura(input: {
   facturaId: string;
   proveedorId: string | null;
@@ -490,34 +661,48 @@ export async function aplicarRecepcionFactura(input: {
     productoId: string | null;
     recepcion: string;
     cantidadRecibida: number | null;
+    cantidadComprada: number | null;
+    unidadesTotales: number | null;
     costoUnitario: number | null;
   }>;
 }): Promise<void> {
   try {
-    const activas = new Set(input.lineas.filter((linea) => linea.productoId && linea.recepcion !== "pendiente").map((linea) => linea.id));
+    const activas = new Set<string>();
     for (const linea of input.lineas) {
-      if (!linea.productoId || linea.recepcion === "pendiente") {
+      if (linea.recepcion === "pendiente") {
         continue;
       }
-      const cantidad = Math.max(0, linea.cantidadRecibida ?? 0);
+      const unidadesPresentacion = linea.productoId ? await unidadesParaStock(linea.productoId, input.proveedorId) : null;
+      const decision = unidadesDeRecepcion({
+        productoId: linea.productoId,
+        cantidadComprada: linea.cantidadComprada,
+        unidadesTotales: linea.unidadesTotales,
+        cantidadRecibida: linea.cantidadRecibida,
+        unidadesPresentacion,
+      });
+      if (!decision.mueve || !linea.productoId) {
+        continue;
+      }
+      activas.add(linea.id);
       await aplicarMovimiento({
         productoId: linea.productoId,
         tipo: "recepcion",
-        delta: cantidad,
+        delta: decision.unidades,
         fijada: null,
         idempotencia: `recepcion:${linea.id}`,
         grupo: `factura:${input.facturaId}`,
-        refTipo: "factura_linea",
-        refId: linea.id,
+        refTipo: "factura",
+        refId: input.facturaId,
         actor: input.actor,
         notas: linea.recepcion,
+        ocurridoEn: input.cuando,
       });
-      if (input.proveedorId && cantidad > 0 && linea.recepcion !== "regalo") {
+      if (input.proveedorId && decision.unidades > 0 && linea.recepcion !== "regalo") {
         await actualizarCostoRecepcion(linea.productoId, input.proveedorId, linea.costoUnitario, input.cuando);
       }
     }
     const supabase = getSupabaseAdminClient();
-    const previos = await supabase.from("existencias_movimientos").select("id, producto_id, ref_id, cantidad").eq("grupo", `factura:${input.facturaId}`);
+    const previos = await supabase.from("existencias_movimientos").select("id, producto_id, idempotencia, cantidad").eq("grupo", `factura:${input.facturaId}`);
     if (previos.error) {
       if (esEsquemaPendiente(previos.error)) {
         return;
@@ -525,8 +710,9 @@ export async function aplicarRecepcionFactura(input: {
       throw previos.error;
     }
     for (const row of previos.data ?? []) {
-      const refId = text(row.ref_id);
-      if (!refId || activas.has(refId) || (num(row.cantidad) ?? 0) === 0) {
+      const idempotencia = text(row.idempotencia) ?? "";
+      const lineaId = idempotencia.startsWith("recepcion:") ? idempotencia.slice("recepcion:".length) : "";
+      if (!lineaId || activas.has(lineaId) || (num(row.cantidad) ?? 0) === 0) {
         continue;
       }
       await aplicarMovimiento({
@@ -534,12 +720,13 @@ export async function aplicarRecepcionFactura(input: {
         tipo: "recepcion",
         delta: 0,
         fijada: null,
-        idempotencia: `recepcion:${refId}`,
+        idempotencia,
         grupo: `factura:${input.facturaId}`,
-        refTipo: "factura_linea",
-        refId,
+        refTipo: "factura",
+        refId: input.facturaId,
         actor: input.actor,
-        notas: "pendiente",
+        notas: "revertida",
+        ocurridoEn: input.cuando,
       });
     }
   } catch (error) {
@@ -548,6 +735,81 @@ export async function aplicarRecepcionFactura(input: {
     }
     throw error;
   }
+}
+
+export async function sincronizarStockFactura(facturaId: string, actor: string): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  const header = await supabase.from("facturas").select("id, proveedor_id, fecha_emision").eq("id", facturaId).maybeSingle();
+  if (header.error) {
+    throw header.error;
+  }
+  if (!header.data) {
+    throw new FichaError("No encontramos esa factura", 404);
+  }
+  const lineas = await supabase
+    .from("factura_lineas")
+    .select("id, producto_id, recepcion, cantidad_recibida, cantidad_comprada, unidades_totales, costo_unitario")
+    .eq("factura_id", facturaId);
+  if (lineas.error) {
+    throw lineas.error;
+  }
+  const cuando = text(header.data.fecha_emision) ? `${String(header.data.fecha_emision).slice(0, 10)}T12:00:00.000-04:00` : new Date().toISOString();
+  await aplicarRecepcionFactura({
+    facturaId,
+    proveedorId: text(header.data.proveedor_id),
+    cuando,
+    actor,
+    lineas: (lineas.data ?? []).map((linea) => ({
+      id: String(linea.id),
+      productoId: text(linea.producto_id),
+      recepcion: text(linea.recepcion) ?? "pendiente",
+      cantidadRecibida: num(linea.cantidad_recibida),
+      cantidadComprada: num(linea.cantidad_comprada),
+      unidadesTotales: num(linea.unidades_totales),
+      costoUnitario: num(linea.costo_unitario),
+    })),
+  });
+}
+
+export async function listarPendientesRecepcion() {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("factura_lineas")
+    .select("id, factura_id, numero_linea, descripcion_original, producto_id, recepcion, facturas(proveedor_id, referencia)")
+    .in("recepcion", ["completa", "faltante", "regalo"])
+    .order("numero_linea")
+    .limit(400);
+  if (error) {
+    throw error;
+  }
+  const pendientes = [];
+  for (const row of data ?? []) {
+    const factura = Array.isArray(row.facturas) ? row.facturas[0] : row.facturas;
+    const proveedorId = factura && typeof factura === "object" && "proveedor_id" in factura ? text((factura as { proveedor_id?: unknown }).proveedor_id) : null;
+    const productoId = text(row.producto_id);
+    const unidades = productoId ? await unidadesParaStock(productoId, proveedorId) : null;
+    const decision = unidadesDeRecepcion({
+      productoId,
+      cantidadComprada: null,
+      unidadesTotales: null,
+      cantidadRecibida: null,
+      unidadesPresentacion: unidades,
+    });
+    if (decision.mueve) {
+      continue;
+    }
+    pendientes.push({
+      lineaId: String(row.id),
+      facturaId: String(row.factura_id),
+      referencia: factura && typeof factura === "object" && "referencia" in factura ? text((factura as { referencia?: unknown }).referencia) : null,
+      numeroLinea: num(row.numero_linea),
+      descripcion: text(row.descripcion_original),
+      productoId,
+      recepcion: text(row.recepcion),
+      motivo: decision.motivo,
+    });
+  }
+  return pendientes;
 }
 
 export async function aplicarVentasPos(tienda: string, sesionOdooId: number): Promise<{ aplicadas: number; iguales: number; sinMatch: number }> {
@@ -559,15 +821,16 @@ export async function aplicarVentasPos(tienda: string, sesionOdooId: number): Pr
   if (!sesion.data?.id) {
     return { aplicadas: 0, iguales: 0, sinMatch: 0 };
   }
-  const ordenes = await supabase.from("pos_ordenes").select("id").eq("sesion_id", sesion.data.id);
+  const ordenes = await supabase.from("pos_ordenes").select("id, fecha").eq("sesion_id", sesion.data.id);
   if (ordenes.error) {
     throw ordenes.error;
   }
+  const fechaPorOrden = new Map((ordenes.data ?? []).map((row) => [String(row.id), text(row.fecha)]));
   const ordenIds = (ordenes.data ?? []).map((row) => row.id);
   if (!ordenIds.length) {
     return { aplicadas: 0, iguales: 0, sinMatch: 0 };
   }
-  const lineas = await supabase.from("pos_orden_lineas").select("odoo_id, product_id, cantidad, es_devolucion, match_estado, tienda").in("orden_id", ordenIds);
+  const lineas = await supabase.from("pos_orden_lineas").select("odoo_id, product_id, cantidad, es_devolucion, match_estado, tienda, orden_id").in("orden_id", ordenIds);
   if (lineas.error) {
     throw lineas.error;
   }
@@ -598,6 +861,7 @@ export async function aplicarVentasPos(tienda: string, sesionOdooId: number): Pr
       refId: odooId,
       actor: "pos",
       notas: null,
+      ocurridoEn: fechaPorOrden.get(String(linea.orden_id)) ?? new Date().toISOString(),
     });
     if (resultado.estado === "igual") {
       iguales += 1;

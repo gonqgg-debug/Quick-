@@ -13,9 +13,10 @@ export async function GET(request: NextRequest) {
   try {
     const params = request.nextUrl.searchParams;
     const movimientos = await listarMovimientos({
-      productoId: params.get("productoId") ?? "",
+      productoId: params.get("producto") || params.get("productoId") || "",
       desde: params.get("desde") ?? "",
       hasta: params.get("hasta") ?? "",
+      tipo: params.get("tipo") ?? "",
     });
     return NextResponse.json({ movimientos });
   } catch (error) {

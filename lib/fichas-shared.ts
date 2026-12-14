@@ -639,11 +639,160 @@ export function aplicarDelta(
   if (previo && Math.abs(previo.cantidad - delta) < 0.0005) {
     return { estado: "igual", stock };
   }
-  if (stock == null) {
-    return { estado: previo ? "reemplazar" : "crear", stock: null };
-  }
-  const base = previo ? stock - previo.cantidad : stock;
+  const baseStock = stock ?? 0;
+  const base = previo ? baseStock - previo.cantidad : baseStock;
   return { estado: previo ? "reemplazar" : "crear", stock: redondear(base + delta, 3) };
+}
+
+/** La existencia guardada es la suma de las cantidades de los movimientos. */
+export function existenciaDeMovimientos(cantidades: readonly number[]): number {
+  return redondear(
+    cantidades.reduce((total, cantidad) => total + cantidad, 0),
+    3
+  );
+}
+
+/** Stock teórico hasta una hora: suma los movimientos ocurridos en ese momento o antes. */
+export function teoricaAlMomento(
+  movimientos: readonly { cantidad: number; ocurridoEn: string; id?: string }[],
+  hasta: string,
+  excluirId?: string
+): number {
+  const limite = Date.parse(hasta);
+  let suma = 0;
+  for (const movimiento of movimientos) {
+    if (excluirId && movimiento.id === excluirId) {
+      continue;
+    }
+    const cuando = Date.parse(movimiento.ocurridoEn);
+    const entra = !Number.isNaN(limite) && !Number.isNaN(cuando) ? cuando <= limite : movimiento.ocurridoEn <= hasta;
+    if (entra) {
+      suma += movimiento.cantidad;
+    }
+  }
+  return redondear(suma, 3);
+}
+
+export type RecepcionStock = {
+  mueve: boolean;
+  unidades: number;
+  motivo: "Sin ligar" | "Sin presentación" | null;
+};
+
+/**
+ * Unidades de venta que entran al stock: cantidad comprada × unidades de la presentación.
+ * Si la recepción es parcial, se prorratea. Sin producto o sin presentación, no mueve stock.
+ */
+export function unidadesDeRecepcion(input: {
+  productoId: string | null;
+  cantidadComprada: number | null;
+  unidadesTotales: number | null;
+  cantidadRecibida: number | null;
+  unidadesPresentacion: number | null;
+}): RecepcionStock {
+  if (!input.productoId) {
+    return { mueve: false, unidades: 0, motivo: "Sin ligar" };
+  }
+  if (input.unidadesPresentacion == null || !(input.unidadesPresentacion > 0)) {
+    return { mueve: false, unidades: 0, motivo: "Sin presentación" };
+  }
+  const packs = input.cantidadComprada;
+  if (packs == null) {
+    return {
+      mueve: true,
+      unidades: redondear(input.cantidadRecibida ?? 0, 3),
+      motivo: null,
+    };
+  }
+  let fraccion = 1;
+  if (input.unidadesTotales != null && input.unidadesTotales > 0 && input.cantidadRecibida != null) {
+    fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / input.unidadesTotales));
+  } else if (input.cantidadRecibida != null && packs > 0) {
+    fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / packs));
+  }
+  return { mueve: true, unidades: redondear(packs * input.unidadesPresentacion * fraccion, 3), motivo: null };
+}
+
+export type ConteoDecision = {
+  aplica: boolean;
+  contada: number | null;
+  diferencia: number | null;
+  motivo: "No contado" | "Falta el anaquel" | "Falta el depósito" | null;
+};
+
+/** null no se contó. 0 se contó y no hay. Hace falta anaquel y depósito para ajustar. */
+export function diferenciaConteo(input: { teorica: number; anaquel: number | null; deposito: number | null }): ConteoDecision {
+  if (input.anaquel == null && input.deposito == null) {
+    return { aplica: false, contada: null, diferencia: null, motivo: "No contado" };
+  }
+  if (input.anaquel == null) {
+    return { aplica: false, contada: null, diferencia: null, motivo: "Falta el anaquel" };
+  }
+  if (input.deposito == null) {
+    return { aplica: false, contada: null, diferencia: null, motivo: "Falta el depósito" };
+  }
+  const contada = redondear(input.anaquel + input.deposito, 3);
+  return { aplica: true, contada, diferencia: redondear(contada - input.teorica, 3), motivo: null };
+}
+
+export type LineaConteoEntrada = {
+  productoId: string;
+  anaquel: number | null;
+  deposito: number | null;
+};
+
+function cantidadContada(value: unknown, campo: string): number | null {
+  if (value == null || value === "") {
+    return null;
+  }
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number) || number < 0) {
+    throw new FichaError(`${campo} tiene que ser cero o más. Null si no se contó`);
+  }
+  return redondear(number, 3);
+}
+
+export function leerLineasConteo(value: unknown): LineaConteoEntrada[] {
+  if (value == null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new FichaError("Las líneas del conteo tienen que ser una lista");
+  }
+  const lineas: LineaConteoEntrada[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      throw new FichaError("Cada línea del conteo necesita productoId");
+    }
+    const row = item as Record<string, unknown>;
+    const productoId = typeof row.productoId === "string" ? row.productoId.trim() : typeof row.producto === "string" ? row.producto.trim() : "";
+    if (!productoId) {
+      throw new FichaError("Cada línea del conteo necesita productoId");
+    }
+    lineas.push({
+      productoId,
+      anaquel: cantidadContada(row.anaquel ?? row.cantidadAnaquel, "El anaquel"),
+      deposito: cantidadContada(row.deposito ?? row.depósito ?? row.cantidadDeposito, "El depósito"),
+    });
+  }
+  return lineas;
+}
+
+/** Fecha y hora del conteo. Sin zona, se lee en America/Santo_Domingo. */
+export function leerInstante(value: unknown): string | null {
+  if (value == null || value === "") {
+    return null;
+  }
+  if (typeof value !== "string" || !value.trim()) {
+    throw new FichaError("La fecha del conteo tiene que ser una fecha y hora");
+  }
+  const texto = value.trim();
+  const conZona = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(texto) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(texto) ? `${texto.replace(" ", "T")}-04:00` : texto;
+  const ms = Date.parse(conZona);
+  if (Number.isNaN(ms)) {
+    throw new FichaError("La fecha del conteo tiene que ser una fecha y hora");
+  }
+  return new Date(ms).toISOString();
 }
 
 export function deltaMovimiento(tipo: TipoMovimiento, cantidad: number, sentido: "entrada" | "salida" = "entrada"): number {
@@ -789,7 +938,7 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/catalogo/{id-o-codigoOdoo}",
     describe:
-      "Ficha del producto: contenido, unidadContenido, formaVenta, notas, códigos de barras (unidad, empaque o caja), fotos, presentaciones, proveedores (alias, código, presentación de compra, último costo sin ITBIS), mínimo, máximo, punto de reorden y existencia. stock es null hasta el primer conteo o ajuste.",
+      "Ficha del producto: contenido, unidadContenido, formaVenta, notas, códigos de barras (unidad, empaque o caja), fotos, presentaciones, proveedores (alias, código, presentación de compra, último costo sin ITBIS), mínimo, máximo, punto de reorden y existencia. stock es la suma de los movimientos, en unidades de venta. Si no hay ninguno, es null.",
   },
   {
     method: "PATCH",
@@ -881,30 +1030,38 @@ export const FICHAS_AGENT_ENDPOINTS = [
   {
     method: "POST",
     path: "/api/agent/inventario/conteos",
-    describe: "Rodrigo abre una sesión de conteo físico. JSON opcional: notas. Responde el id para cargar las líneas.",
+    describe:
+      "Rodrigo abre un conteo. JSON opcional: notas, contadoEn (fecha y hora; sin zona se lee en Santo Domingo) y lineas [{ productoId, anaquel, deposito }]. Null en anaquel o depósito significa que no se contó; 0 significa que se contó y no hay. Responde el preview de la diferencia contra el stock teórico a esa hora y no lo aplica. Para aplicarlo, cierra el conteo.",
   },
   {
     method: "POST",
     path: "/api/agent/inventario/conteos/{id}/lineas",
     describe:
-      "Rodrigo registra una línea: productoId, ubicacion (almacen, gondola o nevera), cantidad en unidades de venta, o cajas con presentacionId (o unidadesPorCaja) más sueltas. fotoId o fotoBase64 son opcionales. contadoPor es quién contó. La misma ubicación del mismo producto se actualiza, no se duplica.",
+      "Rodrigo registra una línea: productoId y ubicacion (anaquel, deposito, almacen, gondola o nevera). En anaquel y depósito la cantidad puede ir null (no se contó) o 0 (se contó y no hay). También vale cantidad en unidades, o cajas con presentacionId más sueltas. fotoId o fotoBase64 son opcionales. contadoPor es quién contó. La misma ubicación del mismo producto se actualiza, no se duplica.",
   },
   {
     method: "POST",
     path: "/api/agent/inventario/conteos/{id}/cerrar",
     describe:
-      "Rodrigo cierra el conteo. La suma de ubicaciones fija la existencia de cada producto y guarda la diferencia contra la existencia teórica. Repetir el cierre no crea otro ajuste.",
+      "Rodrigo aplica el conteo. Por cada producto con anaquel y depósito genera un ajuste por la diferencia contra el stock teórico a la hora del conteo; las ventas posteriores siguen restando. Si falta anaquel o depósito, no mueve stock y queda en pendientes. Repetir el cierre no crea otro ajuste.",
   },
   {
     method: "GET",
     path: "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true",
     describe:
-      "Existencia actual en unidades de venta, fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin conteo, la existencia es null.",
+      "Existencia actual en unidades de venta, que es la suma de los movimientos. Trae la fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin movimientos, la existencia es null.",
   },
   {
     method: "GET",
-    path: "/api/agent/inventario/movimientos?productoId=&desde=&hasta=",
-    describe: "Historial de movimientos: conteo, ajuste, recepcion, venta, merma, consumoInterno y devolucion. desde y hasta son YYYY-MM-DD.",
+    path: "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo=",
+    describe:
+      "Historial de movimientos: conteo, ajuste, recepcion, venta, merma, consumoInterno y devolucion. producto o productoId filtra un producto. tipo filtra uno. desde y hasta son YYYY-MM-DD. Cada uno trae fecha, origen, actor y nota. La existencia es la suma de estas cantidades.",
+  },
+  {
+    method: "GET",
+    path: "/api/agent/inventario/pendientes",
+    describe:
+      "Líneas de factura ya confirmadas que no movieron stock: sin producto ligado o sin presentación (ni la del proveedor ni una general). No suman existencia hasta que se completen.",
   },
   {
     method: "POST",

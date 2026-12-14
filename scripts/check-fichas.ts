@@ -5,8 +5,13 @@ import {
   cerrarConteo,
   contactoParaRol,
   deltaMovimiento,
+  diferenciaConteo,
   diferencias,
   estadoPedidoSiguiente,
+  existenciaDeMovimientos,
+  leerLineasConteo,
+  teoricaAlMomento,
+  unidadesDeRecepcion,
   FichaError,
   fotoRepetida,
   interpretarLineaConocida,
@@ -47,7 +52,8 @@ const rutas = [
   ["POST", "/api/agent/inventario/conteos/{id}/lineas"],
   ["POST", "/api/agent/inventario/conteos/{id}/cerrar"],
   ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true"],
-  ["GET", "/api/agent/inventario/movimientos?productoId=&desde=&hasta="],
+  ["GET", "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo="],
+  ["GET", "/api/agent/inventario/pendientes"],
   ["POST", "/api/agent/inventario/movimientos"],
   ["GET", "/api/agent/pedidos/sugerido?proveedorId=&fecha="],
   ["POST", "/api/agent/pedidos"],
@@ -136,7 +142,41 @@ assert(venta.estado === "crear" && stock === 13, "una venta resta unidades");
 const ventaRepetida = aplicarDelta(stock, { cantidad: -3 }, deltaMovimiento("venta", 3));
 assert(ventaRepetida.estado === "igual" && ventaRepetida.stock === 13, "reenviar la sesión POS no vuelve a restar");
 assert(!lineaRestaStock({ productId: null, match: "sin_match" }) && lineaRestaStock({ productId: "p1", match: "match" }), "una venta sin cruce al catálogo no resta");
-assert(aplicarDelta(null, null, 4).stock === null, "sin conteo previo la recepción no inventa una existencia");
+assert(aplicarDelta(null, null, 4).stock === 4, "la primera recepción abre la existencia en esas unidades");
+assert(existenciaDeMovimientos([4, -3, 1]) === 2, "la existencia es la suma de los movimientos");
+const recepcion = unidadesDeRecepcion({
+  productoId: "p1",
+  cantidadComprada: 2,
+  unidadesTotales: 48,
+  cantidadRecibida: 48,
+  unidadesPresentacion: 24,
+});
+assert(recepcion.mueve && recepcion.unidades === 48 && recepcion.motivo === null, "dos cajas de 24 entran como 48 unidades");
+const recepcionParcial = unidadesDeRecepcion({
+  productoId: "p1",
+  cantidadComprada: 4,
+  unidadesTotales: 96,
+  cantidadRecibida: 24,
+  unidadesPresentacion: 24,
+});
+assert(recepcionParcial.unidades === 24, "una recepción parcial prorratea las unidades de la presentación");
+assert(unidadesDeRecepcion({ productoId: null, cantidadComprada: 2, unidadesTotales: 48, cantidadRecibida: 48, unidadesPresentacion: 24 }).motivo === "Sin ligar", "sin producto no mueve stock");
+assert(unidadesDeRecepcion({ productoId: "p1", cantidadComprada: 2, unidadesTotales: 48, cantidadRecibida: 48, unidadesPresentacion: null }).motivo === "Sin presentación", "sin presentación no mueve stock");
+const conteoNuevo = diferenciaConteo({ teorica: 10, anaquel: 4, deposito: 0 });
+assert(conteoNuevo.aplica && conteoNuevo.contada === 4 && conteoNuevo.diferencia === -6, "anaquel 4 y depósito 0 ajustan contra el teórico");
+assert(diferenciaConteo({ teorica: 10, anaquel: 4, deposito: null }).motivo === "Falta el depósito", "sin depósito el conteo no se aplica");
+assert(diferenciaConteo({ teorica: 10, anaquel: null, deposito: null }).motivo === "No contado", "null en las dos ubicaciones es no contado");
+assert(leerLineasConteo([{ productoId: "p1", anaquel: 0, deposito: null }])[0]?.anaquel === 0, "cero en el anaquel es contado y vacío");
+const teorica = teoricaAlMomento(
+  [
+    { id: "venta", cantidad: -3, ocurridoEn: "2026-12-14T18:00:00.000Z" },
+    { id: "conteo", cantidad: -1, ocurridoEn: "2026-12-14T22:00:00.000Z" },
+    { id: "venta-tarde", cantidad: -2, ocurridoEn: "2026-12-15T02:00:00.000Z" },
+  ],
+  "2026-12-14T22:00:00.000Z",
+  "conteo"
+);
+assert(teorica === -3, "el teórico del conteo no incluye el propio ajuste ni las ventas posteriores");
 
 const sugerido = sugerirCantidad({ maximo: 50, existencia: 11, unidadesPorCaja: 12, ultimoCosto: 18.5, unidadesVendidas28: 56 });
 assert(sugerido.cajas === 4 && sugerido.unidades === 48 && sugerido.velocidadDiaria === 2 && sugerido.ultimoCosto === 18.5, "el pedido sugerido redondea hacia arriba a la caja y trae el costo y la velocidad");

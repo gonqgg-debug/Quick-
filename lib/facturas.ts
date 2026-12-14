@@ -93,6 +93,7 @@ import {
 } from "@/lib/facturas-shared";
 import { validarCambioEstado, type Actor, type OperacionBot } from "@/lib/operacion-shared";
 import { lineasSinCatalogo, pendientesDe, propuestasPorConfirmar, type Pendiente } from "@/lib/facturas-pendientes";
+import { sincronizarStockFactura } from "@/lib/inventario";
 import { isDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 
@@ -1721,6 +1722,9 @@ export async function updateFactura(
     await revisarCatalogo(id, vinculos, actor);
   }
   await syncCounters(id);
+  if (vinculos || campos.estado === "registrada" || campos.estado === "recibida") {
+    await sincronizarStockFactura(id, actor);
+  }
   const factura = await getFactura(id);
   if (!factura) {
     throw new Error("No encontramos esa factura");
@@ -1879,6 +1883,7 @@ export async function asignarProductoLinea(
     await proponerCatalogo(facturaId);
   }
   await supabase.from("facturas").update({ updated_at: new Date().toISOString() }).eq("id", facturaId);
+  await sincronizarStockFactura(facturaId, actor);
   const factura = await getFactura(facturaId);
   if (!factura) {
     throw new Error("No encontramos esa factura");
@@ -1967,6 +1972,7 @@ export async function aceptarPropuestas(
     await completarUnidades(facturaId);
     const supabase = getSupabaseAdminClient();
     await supabase.from("facturas").update({ updated_at: new Date().toISOString() }).eq("id", facturaId);
+    await sincronizarStockFactura(facturaId, actor);
   }
   const factura = await getFactura(facturaId);
   if (!factura) {
@@ -2116,6 +2122,7 @@ export async function proponerLineas(
     ligadas = paraLigar.length;
     if (ligadas) {
       await completarUnidades(facturaId);
+      await sincronizarStockFactura(facturaId, actor);
     }
   }
   await supabase.from("facturas").update({ updated_at: ahora }).eq("id", facturaId);
