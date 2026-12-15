@@ -1804,7 +1804,7 @@ async function cerrarPreguntasDeLinea(
 }
 
 /** Liga productos y, si lo hizo una persona, cierra las preguntas, aprende el alias y avisa al bot. */
-async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveedorId: string | null, _aliasPor: string): Promise<void> {
+async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveedorId: string | null): Promise<void> {
   if (!ligues.length) {
     return;
   }
@@ -1903,8 +1903,7 @@ export async function asignarProductoLinea(
     await aplicarLigues(
       facturaId,
       [{ id: lineaId, productoId: next, descripcion, codigoSku, numeroLinea, estado, origen, por: persona }],
-      proveedor?.proveedorId ?? null,
-      persona ?? actor
+      proveedor?.proveedorId ?? null
     );
     await completarUnidades(facturaId);
   } else {
@@ -2002,8 +2001,7 @@ export async function aceptarPropuestas(
       origen: persona ? "humano" : "propuesta_auto",
       por: persona,
     })),
-    proveedorId,
-    persona ?? actor
+    proveedorId
   );
   if (lineas.length) {
     await completarUnidades(facturaId);
@@ -2153,8 +2151,7 @@ export async function proponerLineas(
         origen: "propuesta_auto" as const,
         por: null,
       })),
-      proveedorId,
-      actor
+      proveedorId
     );
     ligadas = paraLigar.length;
     if (ligadas) {
