@@ -7,6 +7,8 @@ import {
   registrarCambios,
   unidadesPresentacionCompra,
 } from "@/lib/fichas";
+import { registrarHecho } from "@/lib/hechos";
+import { fraseAlias } from "@/lib/hechos-shared";
 import {
   CANDIDATOS_POR_LINEA,
   FACTURA_PRESENTACIONES,
@@ -267,15 +269,41 @@ async function guardarAlias(proveedorId: string | null, norm: string, productoId
       throw updateError;
     }
     await anexarAliasRelacion(proveedorId, productoId, norm);
+    await registrarHecho({
+      sujetoTipo: "producto",
+      sujetoId: productoId,
+      tipo: "alias",
+      texto: fraseAlias(norm),
+      proveedorId,
+      fuenteTabla: "catalogo_alias",
+      fuenteId: String(data.id),
+      actor: confirmadoPor,
+      ocurridoEn: ahora,
+      idempotencia: `alias:${proveedorId}:${norm}:${productoId}`,
+    });
     return;
   }
-  const { error: insertError } = await supabase
+  const insertado = await supabase
     .from("catalogo_alias")
-    .insert({ proveedor_id: proveedorId, descripcion_norm: norm, producto_id: productoId, confirmado_por: confirmadoPor });
-  if (insertError && insertError.code !== "23505") {
-    throw insertError;
+    .insert({ proveedor_id: proveedorId, descripcion_norm: norm, producto_id: productoId, confirmado_por: confirmadoPor })
+    .select("id")
+    .maybeSingle();
+  if (insertado.error && insertado.error.code !== "23505") {
+    throw insertado.error;
   }
   await anexarAliasRelacion(proveedorId, productoId, norm);
+  await registrarHecho({
+    sujetoTipo: "producto",
+    sujetoId: productoId,
+    tipo: "alias",
+    texto: fraseAlias(norm),
+    proveedorId,
+    fuenteTabla: "catalogo_alias",
+    fuenteId: insertado.data?.id ? String(insertado.data.id) : null,
+    actor: confirmadoPor,
+    ocurridoEn: ahora,
+    idempotencia: `alias:${proveedorId}:${norm}:${productoId}`,
+  });
 }
 
 export async function aprenderVinculos(facturaId: string, vinculos: Vinculo[], actor: Actor): Promise<void> {

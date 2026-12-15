@@ -1,4 +1,6 @@
 import { publishAgentEvent } from "@/lib/agent-events";
+import { registrarHecho } from "@/lib/hechos";
+import { fraseLigue, frasePregunta } from "@/lib/hechos-shared";
 import { dueDateFromCredit, type Proveedor } from "@/lib/admin-compras-shared";
 import { findProveedorParaFactura, getProveedorById } from "@/lib/admin-compras";
 import { getParametrosConfig } from "@/lib/admin-parametros";
@@ -1743,7 +1745,15 @@ type LigueAplicado = {
   por: string | null;
 };
 
-async function cerrarPreguntasDeLinea(facturaId: string, numeroLinea: number, tipo: "producto" | "unidades", por: string, ahora: string): Promise<void> {
+async function cerrarPreguntasDeLinea(
+  facturaId: string,
+  numeroLinea: number,
+  tipo: "producto" | "unidades",
+  por: string,
+  ahora: string,
+  productoId?: string | null,
+  proveedorId?: string | null
+): Promise<void> {
   if (numeroLinea < 1) {
     return;
   }
@@ -1751,7 +1761,7 @@ async function cerrarPreguntasDeLinea(facturaId: string, numeroLinea: number, ti
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("factura_preguntas")
-    .select("id, campo")
+    .select("id, campo, pregunta")
     .eq("factura_id", facturaId)
     .eq("estado", "abierta")
     .eq("linea_numero", numeroLinea);
@@ -1775,6 +1785,20 @@ async function cerrarPreguntasDeLinea(facturaId: string, numeroLinea: number, ti
       .eq("id", row.id);
     if (updateError) {
       throw updateError;
+    }
+    if (productoId) {
+      await registrarHecho({
+        sujetoTipo: "producto",
+        sujetoId: productoId,
+        tipo: "pregunta",
+        texto: frasePregunta(typeof row.pregunta === "string" ? row.pregunta : "", texto),
+        proveedorId: proveedorId ?? null,
+        fuenteTabla: "factura_preguntas",
+        fuenteId: String(row.id),
+        actor: por,
+        ocurridoEn: ahora,
+        idempotencia: `pregunta:${row.id}`,
+      });
     }
   }
 }
@@ -1806,7 +1830,19 @@ async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveed
     await aprenderAlias(proveedorId, ligue.descripcion, ligue.productoId, ligue.por ?? aliasPor, ligue.codigoSku);
     if (ligue.origen === "humano" && ligue.por) {
       humanas += 1;
-      await cerrarPreguntasDeLinea(facturaId, ligue.numeroLinea, "producto", ligue.por, ahora);
+      await registrarHecho({
+        sujetoTipo: "producto",
+        sujetoId: ligue.productoId,
+        tipo: "ligue",
+        texto: fraseLigue(ligue.numeroLinea, ligue.descripcion),
+        proveedorId,
+        fuenteTabla: "factura_lineas",
+        fuenteId: ligue.id,
+        actor: ligue.por,
+        ocurridoEn: ahora,
+        idempotencia: `ligue:${ligue.id}`,
+      });
+      await cerrarPreguntasDeLinea(facturaId, ligue.numeroLinea, "producto", ligue.por, ahora, ligue.productoId, proveedorId);
       await publishAgentEvent("linea.confirmada", {
         facturaId,
         numeroLinea: ligue.numeroLinea,
@@ -1901,7 +1937,7 @@ export async function confirmarUnidadesEnLinea(facturaId: string, numeroLineaRaw
   const supabase = getSupabaseAdminClient();
   const { data: linea, error } = await supabase
     .from("factura_lineas")
-    .select("id, presentacion, cantidad_comprada, costo_por_presentacion")
+    .select("id, presentacion, cantidad_comprada, costo_por_presentacion, producto_id")
     .eq("factura_id", facturaId)
     .eq("numero_linea", numeroLinea)
     .maybeSingle();
@@ -1934,7 +1970,8 @@ export async function confirmarUnidadesEnLinea(facturaId: string, numeroLineaRaw
   if (updateError) {
     throw updateError;
   }
-  await cerrarPreguntasDeLinea(facturaId, numeroLinea, "unidades", nombre, ahora);
+  const proveedorId = (await loadResumen(facturaId))?.proveedorId ?? null;
+  await cerrarPreguntasDeLinea(facturaId, numeroLinea, "unidades", nombre, ahora, textOrNull(linea.producto_id), proveedorId);
   await syncCounters(facturaId);
 }
 

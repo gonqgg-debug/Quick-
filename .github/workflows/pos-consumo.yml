@@ -36,6 +36,7 @@ jobs:
           npx tsx scripts/check-fichas.ts
           npx tsx scripts/check-fotos-internas.ts
           npx tsx scripts/check-duplicados.ts
+          npx tsx scripts/check-hechos.ts
           npx tsx scripts/check-facturas.ts
           npx tsx scripts/check-agent-api.ts
       - name: Pruebas contra Postgres

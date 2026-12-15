@@ -14,6 +14,9 @@ import {
   type TipoMovimiento,
   type UbicacionConteo,
 } from "@/lib/fichas-shared";
+import { publishAgentEvent } from "@/lib/agent-events";
+import { registrarHecho } from "@/lib/hechos";
+import { fraseConteo, fraseRecepcion } from "@/lib/hechos-shared";
 import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 
@@ -515,6 +518,17 @@ export async function cerrarConteoSesion(sesionId: string, actor: string) {
       throw conteo.error;
     }
     ajustes.push({ ...linea, estado: aplicado.estado });
+    await registrarHecho({
+      sujetoTipo: "producto",
+      sujetoId: linea.productoId,
+      tipo: "conteo",
+      texto: fraseConteo(linea.contada, linea.diferencia),
+      fuenteTabla: "inventario_sesiones",
+      fuenteId: sesionId,
+      actor,
+      ocurridoEn: contadoEn,
+      idempotencia: `conteo:${sesionId}:${linea.productoId}`,
+    });
   }
   const { error } = await supabase
     .from("inventario_sesiones")
@@ -523,6 +537,7 @@ export async function cerrarConteoSesion(sesionId: string, actor: string) {
   if (error) {
     throw error;
   }
+  await publishAgentEvent("conteo.cerrado", { id: sesionId, ajustes: ajustes.length, pendientes: pendientes.length });
   return { id: sesionId, estado: "cerrada", repetido: false, ajustes, pendientes };
 }
 
@@ -754,6 +769,18 @@ export async function aplicarRecepcionFactura(input: {
         notas: linea.recepcion,
         ocurridoEn: input.cuando,
       });
+      await registrarHecho({
+        sujetoTipo: "producto",
+        sujetoId: linea.productoId,
+        tipo: "recepcion",
+        texto: fraseRecepcion(decision.unidades),
+        proveedorId: input.proveedorId,
+        fuenteTabla: "factura_lineas",
+        fuenteId: linea.id,
+        actor: input.actor,
+        ocurridoEn: input.cuando,
+        idempotencia: `recepcion:${linea.id}`,
+      });
       if (input.proveedorId && decision.unidades > 0 && linea.recepcion !== "regalo") {
         await actualizarCostoRecepcion(linea.productoId, input.proveedorId, linea.costoUnitario, input.cuando);
       }
@@ -785,6 +812,9 @@ export async function aplicarRecepcionFactura(input: {
         notas: "revertida",
         ocurridoEn: input.cuando,
       });
+    }
+    if (activas.size) {
+      await publishAgentEvent("recepcion.confirmada", { facturaId: input.facturaId, lineas: activas.size });
     }
   } catch (error) {
     if (esEsquemaPendiente(error)) {

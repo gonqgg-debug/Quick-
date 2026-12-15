@@ -1,0 +1,503 @@
+import { isUuid, normalizarDescripcion } from "@/lib/facturas-shared";
+import { leerFichaProducto, listarRelaciones, productosDeAlias, unidadesPresentacionCompra } from "@/lib/fichas";
+import { esEsquemaPendiente, FichaError, restarDias, sugerirCantidad, unidadesDePedido } from "@/lib/fichas-shared";
+import { listarFotosInternas } from "@/lib/fotos-internas";
+import { AmbiguoError, CONTEXTO_MOVIMIENTOS, type CandidatoContexto, type ConsultaContexto } from "@/lib/hechos-shared";
+import { listarHechos } from "@/lib/hechos";
+import { todayDayKey } from "@/lib/local-day";
+import { getSupabaseAdminClient } from "@/lib/supabase";
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function num(value: unknown): number | null {
+  if (value == null || value === "") {
+    return null;
+  }
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function horasDesde(iso: string | null): number | null {
+  if (!iso) {
+    return null;
+  }
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) {
+    return null;
+  }
+  return Math.max(0, Math.round((Date.now() - t) / 3_600_000));
+}
+
+type ProductoClave = CandidatoContexto & { fusionadoEn: string | null };
+
+function mapProductoClave(row: Record<string, unknown>): ProductoClave {
+  return {
+    id: String(row.id),
+    nombre: String(row.nombre ?? ""),
+    codigoOdoo: text(row.codigo_odoo),
+    fusionadoEn: text(row.fusionado_en),
+  };
+}
+
+async function filaProducto(id: string): Promise<ProductoClave | null> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("products").select("id, nombre, codigo_odoo, fusionado_en").eq("id", id).maybeSingle();
+  if (error) {
+    if (esEsquemaPendiente(error) || /fusionado_en/i.test(error.message)) {
+      const plano = await supabase.from("products").select("id, nombre, codigo_odoo").eq("id", id).maybeSingle();
+      if (plano.error) {
+        throw plano.error;
+      }
+      return plano.data ? mapProductoClave(plano.data as Record<string, unknown>) : null;
+    }
+    throw error;
+  }
+  return data ? mapProductoClave(data as Record<string, unknown>) : null;
+}
+
+async function seguirFusion(fila: ProductoClave): Promise<ProductoClave> {
+  if (!fila.fusionadoEn) {
+    return fila;
+  }
+  const destino = await filaProducto(fila.fusionadoEn);
+  return destino ?? fila;
+}
+
+async function unicos(filas: ProductoClave[]): Promise<ProductoClave[]> {
+  const vistos = new Set<string>();
+  const resultado: ProductoClave[] = [];
+  for (const fila of filas) {
+    const destino = await seguirFusion(fila);
+    if (!vistos.has(destino.id)) {
+      vistos.add(destino.id);
+      resultado.push(destino);
+    }
+  }
+  return resultado;
+}
+
+function exigirUno(filas: ProductoClave[]): ProductoClave {
+  if (!filas.length) {
+    throw new FichaError("No encontramos ese producto", 404);
+  }
+  if (filas.length > 1) {
+    throw new AmbiguoError(filas.map(({ id, nombre, codigoOdoo }) => ({ id, nombre, codigoOdoo })));
+  }
+  return filas[0];
+}
+
+async function buscarPorClave(clave: string): Promise<ProductoClave[]> {
+  const supabase = getSupabaseAdminClient();
+  if (isUuid(clave)) {
+    const fila = await filaProducto(clave);
+    return fila ? [fila] : [];
+  }
+  const [porOdoo, porBarras, extras, aliasOdoo] = await Promise.all([
+    supabase.from("products").select("id, nombre, codigo_odoo, fusionado_en").eq("codigo_odoo", clave),
+    supabase.from("products").select("id, nombre, codigo_odoo, fusionado_en").eq("codigo_barras", clave),
+    supabase.from("producto_codigos_barras").select("producto_id").eq("codigo", clave),
+    supabase.from("producto_codigos_odoo").select("producto_id").eq("codigo", clave),
+  ]);
+  if (porOdoo.error) {
+    throw porOdoo.error;
+  }
+  if (porBarras.error) {
+    throw porBarras.error;
+  }
+  const ids = new Set<string>();
+  const filas = new Map<string, ProductoClave>();
+  for (const row of [...(porOdoo.data ?? []), ...(porBarras.data ?? [])]) {
+    const mapped = mapProductoClave(row as Record<string, unknown>);
+    filas.set(mapped.id, mapped);
+    ids.add(mapped.id);
+  }
+  if (extras.error && !esEsquemaPendiente(extras.error)) {
+    throw extras.error;
+  }
+  if (aliasOdoo.error && !esEsquemaPendiente(aliasOdoo.error) && !/producto_codigos_odoo/i.test(aliasOdoo.error.message)) {
+    throw aliasOdoo.error;
+  }
+  for (const row of extras.data ?? []) {
+    ids.add(String(row.producto_id));
+  }
+  for (const row of aliasOdoo.data ?? []) {
+    ids.add(String(row.producto_id));
+  }
+  for (const id of Array.from(ids)) {
+    if (!filas.has(id)) {
+      const fila = await filaProducto(id);
+      if (fila) {
+        filas.set(id, fila);
+      }
+    }
+  }
+  return Array.from(filas.values());
+}
+
+async function resolverProductoClave(clave: string): Promise<string> {
+  const encontrados = await unicos(await buscarPorClave(clave));
+  return exigirUno(encontrados).id;
+}
+
+async function resolverPorAlias(proveedorId: string, textoLinea: string): Promise<string | null> {
+  const norm = normalizarDescripcion(textoLinea);
+  if (!norm) {
+    return null;
+  }
+  const ids = await productosDeAlias(proveedorId, norm);
+  if (!ids.length) {
+    return null;
+  }
+  const filas: ProductoClave[] = [];
+  for (const id of ids) {
+    const fila = await filaProducto(id);
+    if (fila) {
+      filas.push(fila);
+    }
+  }
+  return exigirUno(await unicos(filas)).id;
+}
+
+async function movimientosDe(productoId: string) {
+  try {
+    const supabase = getSupabaseAdminClient();
+    const { data, error } = await supabase
+      .from("existencias_movimientos")
+      .select("id, tipo, cantidad, existencia_despues, actor, notas, ocurrido_en, creado_en, ref_tipo, ref_id")
+      .eq("producto_id", productoId)
+      .order("ocurrido_en", { ascending: false })
+      .limit(CONTEXTO_MOVIMIENTOS);
+    if (error) {
+      throw error;
+    }
+    return (data ?? []).map((row) => {
+      const tipo = String(row.tipo);
+      return {
+        id: String(row.id),
+        tipo: tipo === "consumo_interno" ? "consumoInterno" : tipo,
+        cantidad: num(row.cantidad),
+        existenciaDespues: num(row.existencia_despues),
+        actor: text(row.actor),
+        notas: text(row.notas),
+        ocurridoEn: text(row.ocurrido_en) ?? text(row.creado_en),
+        refTipo: text(row.ref_tipo),
+        refId: text(row.ref_id),
+      };
+    });
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function ultimoConteoDe(productoId: string, contadoEn: string | null) {
+  try {
+    const supabase = getSupabaseAdminClient();
+    const { data, error } = await supabase
+      .from("existencias_movimientos")
+      .select("ocurrido_en, creado_en")
+      .eq("producto_id", productoId)
+      .eq("tipo", "conteo")
+      .order("ocurrido_en", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      throw error;
+    }
+    const ocurridoEn = text(data?.ocurrido_en) ?? text(data?.creado_en) ?? contadoEn;
+    return {
+      fuente: "existencias_movimientos" as const,
+      ocurridoEn,
+      horas: horasDesde(ocurridoEn),
+    };
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return { fuente: "products" as const, ocurridoEn: contadoEn, horas: horasDesde(contadoEn) };
+    }
+    throw error;
+  }
+}
+
+async function fotosDe(productoId: string) {
+  try {
+    const fotos = await listarFotosInternas(productoId);
+    return fotos.map((foto) => ({
+      id: foto.id,
+      tipo: foto.tipo,
+      fecha: foto.fecha,
+      origen: foto.origen,
+      nota: foto.nota,
+      subidoPor: foto.subidoPor,
+      conteoId: foto.conteoId,
+      facturaId: foto.facturaId,
+    }));
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+type PreguntaAbierta = {
+  id: string;
+  facturaId: string;
+  lineaNumero: number | null;
+  campo: string | null;
+  pregunta: string;
+  creadoEn: string | null;
+};
+
+async function preguntasDeProducto(productoId: string): Promise<PreguntaAbierta[]> {
+  try {
+    const supabase = getSupabaseAdminClient();
+    const { data: lineas, error: lineasError } = await supabase
+      .from("factura_lineas")
+      .select("factura_id, numero_linea")
+      .eq("producto_id", productoId)
+      .limit(200);
+    if (lineasError) {
+      throw lineasError;
+    }
+    const filas = lineas ?? [];
+    if (!filas.length) {
+      return [];
+    }
+    const facturaIds = Array.from(new Set(filas.map((row) => String(row.factura_id))));
+    const claves = new Set(filas.map((row) => `${row.factura_id}:${row.numero_linea}`));
+    const { data, error } = await supabase
+      .from("factura_preguntas")
+      .select("id, factura_id, linea_numero, campo, pregunta, created_at")
+      .eq("estado", "abierta")
+      .in("factura_id", facturaIds)
+      .limit(50);
+    if (error) {
+      throw error;
+    }
+    return (data ?? [])
+      .filter((row) => row.linea_numero == null || claves.has(`${row.factura_id}:${row.linea_numero}`))
+      .map((row) => ({
+        id: String(row.id),
+        facturaId: String(row.factura_id),
+        lineaNumero: num(row.linea_numero),
+        campo: text(row.campo),
+        pregunta: String(row.pregunta ?? ""),
+        creadoEn: text(row.created_at),
+      }));
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function preguntasDeProveedor(proveedorId: string, textoLinea: string): Promise<PreguntaAbierta[]> {
+  try {
+    const supabase = getSupabaseAdminClient();
+    const norm = normalizarDescripcion(textoLinea);
+    const { data: facturas, error: facturasError } = await supabase.from("facturas").select("id").eq("proveedor_id", proveedorId).limit(100);
+    if (facturasError) {
+      throw facturasError;
+    }
+    const facturaIds = (facturas ?? []).map((row) => String(row.id));
+    if (!facturaIds.length) {
+      return [];
+    }
+    const [preguntas, lineas] = await Promise.all([
+      supabase.from("factura_preguntas").select("id, factura_id, linea_numero, campo, pregunta, created_at").eq("estado", "abierta").in("factura_id", facturaIds).limit(50),
+      supabase.from("factura_lineas").select("factura_id, numero_linea, descripcion").in("factura_id", facturaIds).limit(200),
+    ]);
+    if (preguntas.error) {
+      throw preguntas.error;
+    }
+    if (lineas.error) {
+      throw lineas.error;
+    }
+    const lineasCoinciden = new Set<string>();
+    for (const row of lineas.data ?? []) {
+      const desc = normalizarDescripcion(text(row.descripcion));
+      if (norm && desc && (desc === norm || desc.includes(norm) || norm.includes(desc))) {
+        lineasCoinciden.add(`${row.factura_id}:${row.numero_linea}`);
+      }
+    }
+    return (preguntas.data ?? [])
+      .filter((row) => {
+        const deLinea = row.linea_numero != null && lineasCoinciden.has(`${row.factura_id}:${row.linea_numero}`);
+        const preguntaNorm = normalizarDescripcion(String(row.pregunta ?? ""));
+        const deTexto = Boolean(norm && preguntaNorm && (preguntaNorm.includes(norm) || norm.includes(preguntaNorm)));
+        return deLinea || deTexto;
+      })
+      .map((row) => ({
+        id: String(row.id),
+        facturaId: String(row.factura_id),
+        lineaNumero: num(row.linea_numero),
+        campo: text(row.campo),
+        pregunta: String(row.pregunta ?? ""),
+        creadoEn: text(row.created_at),
+      }));
+  } catch (error) {
+    if (esEsquemaPendiente(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function ventas28(productoId: string, fecha: string): Promise<number> {
+  try {
+    const supabase = getSupabaseAdminClient();
+    const desde = restarDias(fecha, 27);
+    const { data, error } = await supabase
+      .from("pos_orden_lineas")
+      .select("cantidad, es_devolucion, match_estado, pos_ordenes!inner(fecha_operativa)")
+      .eq("product_id", productoId)
+      .eq("match_estado", "match")
+      .gte("pos_ordenes.fecha_operativa", desde)
+      .lte("pos_ordenes.fecha_operativa", fecha);
+    if (error) {
+      return 0;
+    }
+    let total = 0;
+    for (const row of data ?? []) {
+      if (row.es_devolucion === true) {
+        continue;
+      }
+      total += Math.abs(num(row.cantidad) ?? 0);
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+async function sugeridoDe(
+  productoId: string,
+  proveedorId: string,
+  ficha: { maximo: number | null; existencia: number | null; multiploPedido: number | null }
+) {
+  const [relacion, presentacion, vendidas] = await Promise.all([
+    listarRelaciones({ productoId, proveedorId }),
+    unidadesPresentacionCompra(productoId, proveedorId),
+    ventas28(productoId, todayDayKey()),
+  ]);
+  const vinculo = relacion[0];
+  const sugerido = sugerirCantidad({
+    maximo: ficha.maximo,
+    existencia: ficha.existencia,
+    unidadesPorCaja: unidadesDePedido(ficha.multiploPedido, presentacion?.unidades ?? null),
+    ultimoCosto: vinculo?.ultimoCosto ?? null,
+    unidadesVendidas28: vendidas,
+  });
+  return {
+    fuente: "products" as const,
+    cajas: sugerido.cajas,
+    unidades: sugerido.unidades,
+    velocidadDiaria: sugerido.velocidadDiaria,
+    ultimoCosto: sugerido.ultimoCosto,
+    motivo: sugerido.motivo,
+    presentacion: presentacion?.presentacion ?? null,
+    unidadesPorCaja: unidadesDePedido(ficha.multiploPedido, presentacion?.unidades ?? null),
+  };
+}
+
+async function contextoDeProducto(productoId: string, proveedorId: string | null) {
+  const [ficha, movimientos, fotos, preguntas, hechos] = await Promise.all([
+    leerFichaProducto(productoId),
+    movimientosDe(productoId),
+    fotosDe(productoId),
+    preguntasDeProducto(productoId),
+    listarHechos({ productoId, proveedorId: proveedorId ?? undefined }),
+  ]);
+  const conteo = await ultimoConteoDe(productoId, ficha.contadoEn);
+  const proveedores = (ficha.proveedores ?? []).map((item) => ({
+    proveedorId: item.proveedorId,
+    proveedorNombre: item.proveedorNombre,
+    principal: item.principal,
+    codigoProveedor: item.codigoProveedor,
+    descripcionesFactura: item.descripcionesFactura,
+    presentacionCompraId: item.presentacionCompraId,
+    ultimoCosto: item.ultimoCosto,
+    ultimaCompraEn: item.ultimaCompraEn,
+    activo: item.activo,
+  }));
+  const sugerido = proveedorId
+    ? await sugeridoDe(productoId, proveedorId, {
+        maximo: ficha.maximo,
+        existencia: ficha.existencia,
+        multiploPedido: ficha.multiploPedido,
+      })
+    : null;
+  return {
+    producto: {
+      fuente: "products" as const,
+      id: ficha.id,
+      nombre: ficha.nombre,
+      marca: ficha.marca,
+      categoria: ficha.categoria,
+      codigoOdoo: ficha.codigoOdoo,
+      codigoBarras: ficha.codigoBarras,
+      activo: ficha.activo,
+      minimo: ficha.minimo,
+      maximo: ficha.maximo,
+      multiploPedido: ficha.multiploPedido,
+      puntoReorden: ficha.puntoReorden,
+      notas: ficha.notas,
+    },
+    existencia: {
+      fuente: "products" as const,
+      stock: ficha.existencia,
+      contadoEn: ficha.contadoEn,
+    },
+    ultimoConteo: conteo,
+    movimientos: { fuente: "existencias_movimientos" as const, items: movimientos },
+    proveedores: { fuente: "producto_proveedor" as const, items: proveedores },
+    fotosInternas: { fuente: "producto_fotos_internas" as const, items: fotos },
+    preguntasAbiertas: { fuente: "factura_preguntas" as const, items: preguntas },
+    hechos: { fuente: "hechos" as const, items: hechos },
+    sugerido,
+  };
+}
+
+async function contextoSinProducto(proveedorId: string, textoLinea: string) {
+  const [preguntas, hechos] = await Promise.all([
+    preguntasDeProveedor(proveedorId, textoLinea),
+    listarHechos({ proveedorId }),
+  ]);
+  return {
+    producto: null,
+    existencia: null,
+    ultimoConteo: null,
+    movimientos: { fuente: "existencias_movimientos" as const, items: [] },
+    proveedores: { fuente: "producto_proveedor" as const, items: [] },
+    fotosInternas: { fuente: "producto_fotos_internas" as const, items: [] },
+    preguntasAbiertas: { fuente: "factura_preguntas" as const, items: preguntas },
+    hechos: { fuente: "hechos" as const, items: hechos },
+    sugerido: null,
+  };
+}
+
+export async function leerContexto(consulta: ConsultaContexto) {
+  let productoId: string | null = null;
+  if (consulta.producto) {
+    productoId = await resolverProductoClave(consulta.producto);
+  } else if (consulta.proveedor && consulta.texto) {
+    productoId = await resolverPorAlias(consulta.proveedor, consulta.texto);
+  }
+  const cuerpo = productoId
+    ? await contextoDeProducto(productoId, consulta.proveedor)
+    : consulta.proveedor && consulta.texto
+      ? await contextoSinProducto(consulta.proveedor, consulta.texto)
+      : null;
+  if (!cuerpo) {
+    throw new FichaError("Manda producto, o proveedor y el texto de la línea");
+  }
+  return {
+    entrada: consulta,
+    ...cuerpo,
+  };
+}

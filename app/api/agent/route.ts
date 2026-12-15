@@ -8,6 +8,7 @@ import { FACTURAS_AGENT_ENDPOINTS } from "@/lib/facturas-shared";
 import { FICHAS_AGENT_ENDPOINTS } from "@/lib/fichas-shared";
 import { DUPLICADOS_AGENT_ENDPOINTS } from "@/lib/duplicados-shared";
 import { FOTOS_INTERNAS_AGENT_ENDPOINTS } from "@/lib/fotos-internas-shared";
+import { HECHOS_AGENT_ENDPOINTS } from "@/lib/hechos-shared";
 import { OPERACION_AGENT_ENDPOINTS } from "@/lib/operacion-shared";
 import { POS_AGENT_ENDPOINTS } from "@/lib/pos-domain";
 
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
       nota: `Este token solo ve las funciones de Miles. No escribe ventas, costos, precios, inventario ni decisiones humanas. ${MILES_NOTA_APEX}`,
       consultas: CONSULTAS_MILES,
       limites: MILES_LIMITES,
-      endpoints: MILES_AGENT_ENDPOINTS,
+      endpoints: [...MILES_AGENT_ENDPOINTS, ...HECHOS_AGENT_ENDPOINTS],
     });
   }
 
@@ -42,7 +43,7 @@ export async function GET(request: NextRequest) {
       firma: "Todos los eventos salen con el header X-Quick-Signature: t=<unix>,v1=<hex>. v1 es HMAC-SHA256 de `${timestamp}.${body}` con AGENT_WEBHOOK_SECRET (mínimo 16 caracteres). El secreto vive en el servidor y esta respuesta no lo incluye. El POST también manda Authorization: Bearer <AGENT_WEBHOOK_KEY>, distinta del secreto de la firma. Si el secreto no está, el evento no se envía.",
       eventos: [...AGENT_EVENT_TYPES],
     },
-    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Los teléfonos de un contacto de proveedor solo salen en /api/agent/proveedores, y solo los ven Rodrigo y Phillip. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. stock del catálogo es la existencia en unidades de venta, la suma de los movimientos; si no hay ninguno, es null. Una recepción confirmada suma cantidad por las unidades de la presentación, y un conteo ajusta la diferencia a esa hora. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Rodrigo escribe fichas, proveedores, inventario y pedidos. Phillip escribe fichas, presentaciones y alias, y lee el resto. Un bot no aprueba pedidos: lo hace una persona en el panel. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. Las fotos internas de un producto son solo de referencia: cualquier token de agente puede subirlas, listarlas y borrarlas, y no cambian la foto del catálogo ni la ficha ni salen en la tienda. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
+    nota: `Ventas, compras, caja, catálogo y contable no incluyen teléfonos, direcciones ni chats de clientes. Los teléfonos de un contacto de proveedor solo salen en /api/agent/proveedores, y solo los ven Rodrigo y Phillip. Expansión sí incluye teléfono y correo de brokers y desarrolladores: ese directorio es el CRM. stock del catálogo es la existencia en unidades de venta, la suma de los movimientos; si no hay ninguno, es null. Una recepción confirmada suma cantidad por las unidades de la presentación, y un conteo ajusta la diferencia a esa hora. GET /api/agent/contexto junta ficha, stock, alias, fotos internas y hechos; lee y no mueve stock ni aprueba pedidos. POST de compras registra una factura con RNC, NCF y captura. POST de facturas guarda lo que Phillip lee, incluida la foto original. Rodrigo escribe fichas, proveedores, inventario y pedidos. Phillip escribe fichas, presentaciones y alias, y lee el resto. Un bot no aprueba pedidos: lo hace una persona en el panel. Cada bot escribe con su token: Boris solo verifica, Fred solo concilia, Hans publica asientos, Robert los estados y Troy aprueba el cierre. AGENT_API_TOKEN sigue pudiendo leer. Las fotos internas de un producto son solo de referencia: cualquier token de agente puede subirlas, listarlas y borrarlas, y no cambian la foto del catálogo ni la ficha ni salen en la tienda. POST y PATCH de expansión crean y mueven el pipeline. ${MILES_NOTA_APEX}`,
     endpoints: [
       { method: "GET", path: "/api/agent/metas?fecha=YYYY-MM-DD", describe: "Meta del día (la misma que Hoy) y la venta de esa fecha, en cuanto está guardada. Trae metaAcumulada a la fecha y deficit (meta acumulada menos ventas; positivo si va por debajo). Con mes=YYYY-MM devuelve cada día del mes y el acumulado hasta hoy." },
       { method: "GET", path: "/api/agent/ventas?fecha=YYYY-MM-DD", describe: "Ventas diarias de un día, o from y to (máximo 93 días)" },
@@ -70,6 +71,7 @@ export async function GET(request: NextRequest) {
       ...FICHAS_AGENT_ENDPOINTS,
       ...FOTOS_INTERNAS_AGENT_ENDPOINTS,
       ...DUPLICADOS_AGENT_ENDPOINTS,
+      ...HECHOS_AGENT_ENDPOINTS,
     ],
   });
 }

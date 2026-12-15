@@ -1,10 +1,12 @@
 import { publishAgentEvent } from "@/lib/agent-events";
+import { agruparDuplicados, leerAplicarFusion, normalizarBarras, type GrupoDuplicado, type ProductoParaDuplicado } from "@/lib/duplicados-shared";
 import { esEsquemaPendiente, FichaError, restarDias } from "@/lib/fichas-shared";
 import { registrarCambios, resolverProductoId } from "@/lib/fichas";
+import { fraseFusion } from "@/lib/hechos-shared";
+import { reasignarHechosProducto, registrarHecho } from "@/lib/hechos";
+import { reconciliarExistencia } from "@/lib/inventario";
 import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
-import { reconciliarExistencia } from "@/lib/inventario";
-import { agruparDuplicados, leerAplicarFusion, normalizarBarras, type GrupoDuplicado, type ProductoParaDuplicado } from "@/lib/duplicados-shared";
 
 const PAGINA = 1000;
 
@@ -672,6 +674,7 @@ export async function fusionarProductos(clave: string, body: Record<string, unkn
     await moverPedidos(id, queda);
     await moverExistencias(id, queda);
     await moverConteos(id, queda);
+    await reasignarHechosProducto(id, queda);
     await moverSinRepetir("home_coleccion_productos", "product_id", "coleccion_id", id, queda);
     await moverSugerenciasDeFoto(id, queda);
     await reasignar("existencias_movimientos", "producto_id", id, queda);
@@ -696,6 +699,16 @@ export async function fusionarProductos(clave: string, body: Record<string, unkn
     }
   }
   await registrarCambios("producto", queda, actor, { fusion: null }, { fusion: duplicados.join(",") });
+  await registrarHecho({
+    sujetoTipo: "producto",
+    sujetoId: queda,
+    tipo: "fusion",
+    texto: fraseFusion(duplicados),
+    fuenteTabla: "products",
+    fuenteId: queda,
+    actor,
+    idempotencia: `fusion:${queda}:${[...duplicados].sort().join(",")}`,
+  });
   await publishAgentEvent("producto.actualizado", { id: queda, fusion: duplicados });
   return { ...preview, aplicar: true };
 }
