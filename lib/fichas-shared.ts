@@ -694,7 +694,8 @@ export type RecepcionStock = {
 
 /**
  * Unidades de venta que entran al stock: cantidad comprada × unidades de la presentación.
- * Si la recepción es parcial, se prorratea. Sin producto o sin presentación, no mueve stock.
+ * Si la recepción es parcial, se prorratea. Si la línea ya trae unidades de venta, mueve esas
+ * aunque el catálogo no tenga presentación de compra. Sin producto, o sin unidades ni presentación, no mueve.
  */
 export function unidadesDeRecepcion(input: {
   productoId: string | null;
@@ -706,24 +707,27 @@ export function unidadesDeRecepcion(input: {
   if (!input.productoId) {
     return { mueve: false, unidades: 0, motivo: "Sin ligar" };
   }
-  if (input.unidadesPresentacion == null || !(input.unidadesPresentacion > 0)) {
-    return { mueve: false, unidades: 0, motivo: "Sin presentación" };
-  }
   const packs = input.cantidadComprada;
-  if (packs == null) {
-    return {
-      mueve: true,
-      unidades: redondear(input.cantidadRecibida ?? 0, 3),
-      motivo: null,
-    };
+  const presentacion = input.unidadesPresentacion != null && input.unidadesPresentacion > 0 ? input.unidadesPresentacion : null;
+  if (presentacion && packs != null) {
+    let fraccion = 1;
+    if (input.unidadesTotales != null && input.unidadesTotales > 0 && input.cantidadRecibida != null) {
+      fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / input.unidadesTotales));
+    } else if (input.cantidadRecibida != null && packs > 0) {
+      fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / packs));
+    }
+    return { mueve: true, unidades: redondear(packs * presentacion * fraccion, 3), motivo: null };
   }
-  let fraccion = 1;
-  if (input.unidadesTotales != null && input.unidadesTotales > 0 && input.cantidadRecibida != null) {
-    fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / input.unidadesTotales));
-  } else if (input.cantidadRecibida != null && packs > 0) {
-    fraccion = Math.min(1, Math.max(0, input.cantidadRecibida / packs));
+  if (input.unidadesTotales != null && input.unidadesTotales > 0) {
+    return { mueve: true, unidades: redondear(input.cantidadRecibida ?? input.unidadesTotales, 3), motivo: null };
   }
-  return { mueve: true, unidades: redondear(packs * input.unidadesPresentacion * fraccion, 3), motivo: null };
+  if (presentacion && input.cantidadRecibida != null) {
+    return { mueve: true, unidades: redondear(input.cantidadRecibida, 3), motivo: null };
+  }
+  if (packs == null && input.cantidadRecibida != null) {
+    return { mueve: true, unidades: redondear(input.cantidadRecibida, 3), motivo: null };
+  }
+  return { mueve: false, unidades: 0, motivo: "Sin presentación" };
 }
 
 export type ConteoDecision = {

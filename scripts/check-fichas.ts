@@ -177,7 +177,14 @@ const recepcionParcial = unidadesDeRecepcion({
 });
 assert(recepcionParcial.unidades === 24, "una recepción parcial prorratea las unidades de la presentación");
 assert(unidadesDeRecepcion({ productoId: null, cantidadComprada: 2, unidadesTotales: 48, cantidadRecibida: 48, unidadesPresentacion: 24 }).motivo === "Sin ligar", "sin producto no mueve stock");
-assert(unidadesDeRecepcion({ productoId: "p1", cantidadComprada: 2, unidadesTotales: 48, cantidadRecibida: 48, unidadesPresentacion: null }).motivo === "Sin presentación", "sin presentación no mueve stock");
+assert(
+  unidadesDeRecepcion({ productoId: "p1", cantidadComprada: 1, unidadesTotales: 24, cantidadRecibida: 24, unidadesPresentacion: null }).unidades === 24,
+  "si la línea ya trae unidades de venta, mueve aunque el catálogo no marque presentación de compra"
+);
+assert(
+  unidadesDeRecepcion({ productoId: "p1", cantidadComprada: 2, unidadesTotales: null, cantidadRecibida: 2, unidadesPresentacion: null }).motivo === "Sin presentación",
+  "sin presentación ni unidades de venta no mueve stock"
+);
 const conteoNuevo = diferenciaConteo({ teorica: 10, anaquel: 4, deposito: 0 });
 assert(conteoNuevo.aplica && conteoNuevo.contada === 4 && conteoNuevo.diferencia === -6, "anaquel 4 y depósito 0 ajustan contra el teórico");
 assert(diferenciaConteo({ teorica: 10, anaquel: 4, deposito: null }).motivo === "Falta el depósito", "sin depósito el conteo no se aplica");

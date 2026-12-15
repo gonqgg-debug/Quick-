@@ -703,6 +703,12 @@ function randomId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+function unidadesDeFilas(filas: Array<{ unidades?: unknown; es_presentacion_compra?: unknown }>): number | null {
+  const compra = filas.find((row) => row.es_presentacion_compra === true) ?? filas[0];
+  const unidades = num(compra?.unidades);
+  return unidades != null && unidades > 0 ? unidades : null;
+}
+
 async function unidadesParaStock(productoId: string, proveedorId: string | null): Promise<number | null> {
   if (proveedorId) {
     const propia = await unidadesPresentacionCompra(productoId, proveedorId);
@@ -711,16 +717,21 @@ async function unidadesParaStock(productoId: string, proveedorId: string | null)
     }
   }
   const supabase = getSupabaseAdminClient();
-  const general = await supabase.from("producto_presentaciones").select("unidades, es_presentacion_compra").eq("producto_id", productoId).is("proveedor_id", null).limit(10);
-  if (general.error) {
-    if (esEsquemaPendiente(general.error)) {
+  const { data, error } = await supabase
+    .from("producto_presentaciones")
+    .select("unidades, es_presentacion_compra, proveedor_id")
+    .eq("producto_id", productoId)
+    .limit(20);
+  if (error) {
+    if (esEsquemaPendiente(error)) {
       return null;
     }
-    throw general.error;
+    throw error;
   }
-  const filas = general.data ?? [];
-  const compra = filas.find((row) => row.es_presentacion_compra === true) ?? filas[0];
-  return num(compra?.unidades);
+  const filas = data ?? [];
+  const delProveedor = proveedorId ? filas.filter((row) => text(row.proveedor_id) === proveedorId) : [];
+  const generales = filas.filter((row) => row.proveedor_id == null);
+  return unidadesDeFilas(delProveedor) ?? unidadesDeFilas(generales);
 }
 
 export async function aplicarRecepcionFactura(input: {
@@ -735,6 +746,7 @@ export async function aplicarRecepcionFactura(input: {
     cantidadRecibida: number | null;
     cantidadComprada: number | null;
     unidadesTotales: number | null;
+    unidadesPorPresentacion: number | null;
     costoUnitario: number | null;
   }>;
 }): Promise<void> {
@@ -744,7 +756,9 @@ export async function aplicarRecepcionFactura(input: {
       if (linea.recepcion === "pendiente") {
         continue;
       }
-      const unidadesPresentacion = linea.productoId ? await unidadesParaStock(linea.productoId, input.proveedorId) : null;
+      const delCatalogo = linea.productoId ? await unidadesParaStock(linea.productoId, input.proveedorId) : null;
+      const unidadesPresentacion =
+        linea.unidadesPorPresentacion != null && linea.unidadesPorPresentacion > 0 ? linea.unidadesPorPresentacion : delCatalogo;
       const decision = unidadesDeRecepcion({
         productoId: linea.productoId,
         cantidadComprada: linea.cantidadComprada,
@@ -835,7 +849,7 @@ export async function sincronizarStockFactura(facturaId: string, actor: string):
   }
   const lineas = await supabase
     .from("factura_lineas")
-    .select("id, producto_id, recepcion, cantidad_recibida, cantidad_comprada, unidades_totales, costo_unitario")
+    .select("id, producto_id, recepcion, cantidad_recibida, cantidad_comprada, unidades_totales, unidades_por_presentacion, costo_unitario")
     .eq("factura_id", facturaId);
   if (lineas.error) {
     throw lineas.error;
@@ -853,6 +867,7 @@ export async function sincronizarStockFactura(facturaId: string, actor: string):
       cantidadRecibida: num(linea.cantidad_recibida),
       cantidadComprada: num(linea.cantidad_comprada),
       unidadesTotales: num(linea.unidades_totales),
+      unidadesPorPresentacion: num(linea.unidades_por_presentacion),
       costoUnitario: num(linea.costo_unitario),
     })),
   });
@@ -862,7 +877,7 @@ export async function listarPendientesRecepcion() {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("factura_lineas")
-    .select("id, factura_id, numero_linea, descripcion_original, producto_id, recepcion, facturas(proveedor_id, clave)")
+    .select("id, factura_id, numero_linea, descripcion_original, producto_id, recepcion, cantidad_comprada, cantidad_recibida, unidades_totales, unidades_por_presentacion, facturas(proveedor_id, clave)")
     .in("recepcion", ["completa", "faltante", "regalo"])
     .order("numero_linea")
     .limit(400);
@@ -874,12 +889,13 @@ export async function listarPendientesRecepcion() {
     const factura = Array.isArray(row.facturas) ? row.facturas[0] : row.facturas;
     const proveedorId = factura && typeof factura === "object" && "proveedor_id" in factura ? text((factura as { proveedor_id?: unknown }).proveedor_id) : null;
     const productoId = text(row.producto_id);
-    const unidades = productoId ? await unidadesParaStock(productoId, proveedorId) : null;
+    const deLinea = num(row.unidades_por_presentacion);
+    const unidades = deLinea != null && deLinea > 0 ? deLinea : productoId ? await unidadesParaStock(productoId, proveedorId) : null;
     const decision = unidadesDeRecepcion({
       productoId,
-      cantidadComprada: null,
-      unidadesTotales: null,
-      cantidadRecibida: null,
+      cantidadComprada: num(row.cantidad_comprada),
+      unidadesTotales: num(row.unidades_totales),
+      cantidadRecibida: num(row.cantidad_recibida),
       unidadesPresentacion: unidades,
     });
     if (decision.mueve) {
