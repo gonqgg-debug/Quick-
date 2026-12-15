@@ -112,8 +112,7 @@ export async function listarHechos(filtro: { productoId?: string; proveedorId?: 
         const hecho = mapHecho(row as Record<string, unknown>);
         porId.set(hecho.id, hecho);
       }
-    }
-    if (filtro.proveedorId) {
+    } else if (filtro.proveedorId) {
       const { data, error } = await supabase
         .from("hechos")
         .select("id, sujeto_tipo, sujeto_id, tipo, texto, proveedor_id, fuente_tabla, fuente_id, actor, ocurrido_en, idempotencia")

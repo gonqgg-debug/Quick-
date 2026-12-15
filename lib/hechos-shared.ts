@@ -1,4 +1,4 @@
-import { isUuid, normalizarDescripcion } from "@/lib/facturas-shared";
+import { normalizarDescripcion } from "@/lib/facturas-shared";
 import { FichaError } from "@/lib/fichas-shared";
 
 export const HECHOS_SUJETOS = ["producto", "proveedor"] as const;
@@ -37,7 +37,7 @@ export const HECHOS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/contexto?producto=&proveedor=&texto=",
     describe:
-      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas de esa línea y los hechos ya decididos. Manda producto (id, código de Odoo o barras) o proveedor más el texto de la línea. Si el proveedor no existe responde 404. Si existe y no hay alias, producto sale null y las preguntas de esa descripción. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
+      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas de esa línea y los hechos ya decididos de ese producto. Manda producto (id, código de Odoo o barras) o proveedor (id o nombre) más el texto de la línea. Si el proveedor no existe responde 404; si el nombre es ambiguo, 409. Si existe y no hay alias, producto sale null y las preguntas de esa descripción. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
   },
 ] as const;
 
@@ -113,9 +113,6 @@ export function leerConsultaContexto(params: { get(name: string): string | null 
   const producto = texto(params.get("producto"));
   const proveedor = texto(params.get("proveedor"));
   const linea = texto(params.get("texto"));
-  if (proveedor && !isUuid(proveedor)) {
-    throw new FichaError("El proveedor no es un id válido");
-  }
   if (!producto && !(proveedor && linea)) {
     throw new FichaError("Manda producto, o proveedor y el texto de la línea");
   }

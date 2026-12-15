@@ -42,13 +42,8 @@ try {
 }
 assert(faltan, "sin producto ni proveedor+texto se rechaza");
 
-let proveedorMalo = false;
-try {
-  leerConsultaContexto(params("proveedor=rica&texto=coca"));
-} catch (error) {
-  proveedorMalo = error instanceof FichaError && error.message.startsWith("El ");
-}
-assert(proveedorMalo, "proveedor tiene que ser uuid");
+const porNombre = leerConsultaContexto(params("proveedor=BEERS&texto=mahou"));
+assert(porNombre.proveedor === "BEERS" && porNombre.texto === "mahou", "acepta el nombre del proveedor");
 
 let soloTexto = false;
 try {
@@ -101,6 +96,8 @@ for (const endpoint of HECHOS_AGENT_ENDPOINTS) {
   assert(/fotos internas/i.test(endpoint.describe), `${endpoint.path} incluye las fotos internas`);
   assert(/404/.test(endpoint.describe), `${endpoint.path} documenta el 404 si el proveedor no existe`);
   assert(/preguntas abiertas de esa línea/i.test(endpoint.describe), `${endpoint.path} limita las preguntas a esa línea`);
+  assert(/hechos ya decididos de ese producto/i.test(endpoint.describe), `${endpoint.path} no mezcla los hechos de todo el proveedor`);
+  assert(/id o nombre/i.test(endpoint.describe), `${endpoint.path} acepta el proveedor por nombre`);
 }
 
 console.log("hechos ok");

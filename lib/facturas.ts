@@ -1804,7 +1804,7 @@ async function cerrarPreguntasDeLinea(
 }
 
 /** Liga productos y, si lo hizo una persona, cierra las preguntas, aprende el alias y avisa al bot. */
-async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveedorId: string | null, aliasPor: string): Promise<void> {
+async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveedorId: string | null, _aliasPor: string): Promise<void> {
   if (!ligues.length) {
     return;
   }
@@ -1827,8 +1827,8 @@ async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveed
     if (error) {
       throw error;
     }
-    await aprenderAlias(proveedorId, ligue.descripcion, ligue.productoId, ligue.por ?? aliasPor, ligue.codigoSku);
     if (ligue.origen === "humano" && ligue.por) {
+      await aprenderAlias(proveedorId, ligue.descripcion, ligue.productoId, ligue.por, ligue.codigoSku);
       humanas += 1;
       await registrarHecho({
         sujetoTipo: "producto",
