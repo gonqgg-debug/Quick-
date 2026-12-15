@@ -4,6 +4,7 @@ import {
   AmbiguoError,
   HECHOS_AGENT_ENDPOINTS,
   HECHOS_TIPOS,
+  coincideTextoLinea,
   fraseAlias,
   fraseConteo,
   fraseFusion,
@@ -11,6 +12,8 @@ import {
   frasePregunta,
   fraseRecepcion,
   leerConsultaContexto,
+  lineaEnPregunta,
+  numeroLineaDePregunta,
   recortarHecho,
 } from "../lib/hechos-shared";
 
@@ -76,11 +79,28 @@ assert(
   "el webhook avisa el conteo y la recepción"
 );
 
+assert(lineaEnPregunta("Línea 5: Sprite 2L NRP") === 5, "saca el número de línea del texto");
+assert(lineaEnPregunta("linea 12 aceite crisol") === 12, "acepta linea sin acento");
+assert(lineaEnPregunta("¿Hay original de la factura?") == null, "sin número de línea no inventa uno");
+assert(numeroLineaDePregunta(3, "otra cosa") === 3, "el campo linea_numero gana");
+assert(numeroLineaDePregunta(null, "Línea 7: Coca 591") === 7, "si el campo viene null usa el texto");
+
+const clavesSprite = new Set(["fac-1:5"]);
+assert(clavesSprite.has(`fac-1:${numeroLineaDePregunta(null, "Línea 5: Sprite 2L")}`), "la pregunta de Sprite queda en su línea");
+assert(!clavesSprite.has(`fac-1:${numeroLineaDePregunta(null, "Línea 3: Coca Cola 591")}`), "no cuela la pregunta de otra línea de la misma factura");
+assert(numeroLineaDePregunta(null, "¿Hay original?") == null, "una pregunta de la factura entera no entra en el producto");
+
+assert(coincideTextoLinea("Sprite 2L", "Línea 5: Sprite 2L NRP"), "el texto coincide con la pregunta");
+assert(coincideTextoLinea("aceite crisol", "ACEITE CRISOL 128 OZ"), "el texto coincide con la descripción de la línea");
+assert(!coincideTextoLinea("Sprite 2L", "Coca Cola 591"), "textos de otro producto no coinciden");
+
 for (const endpoint of HECHOS_AGENT_ENDPOINTS) {
   assert(endpoint.describe.length > 40, `${endpoint.method} ${endpoint.path} tiene que estar documentado`);
   assert(/no mueve stock/i.test(endpoint.describe), `${endpoint.path} tiene que decir que no mueve stock`);
   assert(/no aprueba pedidos/i.test(endpoint.describe), `${endpoint.path} tiene que decir que no aprueba pedidos`);
   assert(/fotos internas/i.test(endpoint.describe), `${endpoint.path} incluye las fotos internas`);
+  assert(/404/.test(endpoint.describe), `${endpoint.path} documenta el 404 si el proveedor no existe`);
+  assert(/preguntas abiertas de esa línea/i.test(endpoint.describe), `${endpoint.path} limita las preguntas a esa línea`);
 }
 
 console.log("hechos ok");

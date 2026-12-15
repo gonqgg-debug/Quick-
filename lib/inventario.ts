@@ -862,7 +862,7 @@ export async function listarPendientesRecepcion() {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("factura_lineas")
-    .select("id, factura_id, numero_linea, descripcion_original, producto_id, recepcion, facturas(proveedor_id, referencia)")
+    .select("id, factura_id, numero_linea, descripcion_original, producto_id, recepcion, facturas(proveedor_id, clave)")
     .in("recepcion", ["completa", "faltante", "regalo"])
     .order("numero_linea")
     .limit(400);
@@ -888,7 +888,7 @@ export async function listarPendientesRecepcion() {
     pendientes.push({
       lineaId: String(row.id),
       facturaId: String(row.factura_id),
-      referencia: factura && typeof factura === "object" && "referencia" in factura ? text((factura as { referencia?: unknown }).referencia) : null,
+      referencia: factura && typeof factura === "object" && "clave" in factura ? text((factura as { clave?: unknown }).clave) : null,
       numeroLinea: num(row.numero_linea),
       descripcion: text(row.descripcion_original),
       productoId,

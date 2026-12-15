@@ -2,7 +2,14 @@ import { isUuid, normalizarDescripcion } from "@/lib/facturas-shared";
 import { leerFichaProducto, listarRelaciones, productosDeAlias, unidadesPresentacionCompra } from "@/lib/fichas";
 import { esEsquemaPendiente, FichaError, restarDias, sugerirCantidad, unidadesDePedido } from "@/lib/fichas-shared";
 import { listarFotosInternas } from "@/lib/fotos-internas";
-import { AmbiguoError, CONTEXTO_MOVIMIENTOS, type CandidatoContexto, type ConsultaContexto } from "@/lib/hechos-shared";
+import {
+  AmbiguoError,
+  CONTEXTO_MOVIMIENTOS,
+  coincideTextoLinea,
+  numeroLineaDePregunta,
+  type CandidatoContexto,
+  type ConsultaContexto,
+} from "@/lib/hechos-shared";
 import { listarHechos } from "@/lib/hechos";
 import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
@@ -252,6 +259,40 @@ type PreguntaAbierta = {
   creadoEn: string | null;
 };
 
+function mapPregunta(row: {
+  id: unknown;
+  factura_id: unknown;
+  linea_numero: unknown;
+  campo: unknown;
+  pregunta: unknown;
+  created_at: unknown;
+}): PreguntaAbierta {
+  const pregunta = String(row.pregunta ?? "");
+  return {
+    id: String(row.id),
+    facturaId: String(row.factura_id),
+    lineaNumero: numeroLineaDePregunta(num(row.linea_numero), pregunta),
+    campo: text(row.campo),
+    pregunta,
+    creadoEn: text(row.created_at),
+  };
+}
+
+function claveLinea(facturaId: unknown, numero: number | null): string | null {
+  return numero == null ? null : `${facturaId}:${numero}`;
+}
+
+async function exigirProveedor(id: string): Promise<void> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("proveedores").select("id").eq("id", id).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new FichaError("No encontramos ese proveedor", 404);
+  }
+}
+
 async function preguntasDeProducto(productoId: string): Promise<PreguntaAbierta[]> {
   try {
     const supabase = getSupabaseAdminClient();
@@ -274,20 +315,17 @@ async function preguntasDeProducto(productoId: string): Promise<PreguntaAbierta[
       .select("id, factura_id, linea_numero, campo, pregunta, created_at")
       .eq("estado", "abierta")
       .in("factura_id", facturaIds)
-      .limit(50);
+      .limit(200);
     if (error) {
       throw error;
     }
     return (data ?? [])
-      .filter((row) => row.linea_numero == null || claves.has(`${row.factura_id}:${row.linea_numero}`))
-      .map((row) => ({
-        id: String(row.id),
-        facturaId: String(row.factura_id),
-        lineaNumero: num(row.linea_numero),
-        campo: text(row.campo),
-        pregunta: String(row.pregunta ?? ""),
-        creadoEn: text(row.created_at),
-      }));
+      .filter((row) => {
+        const linea = numeroLineaDePregunta(num(row.linea_numero), String(row.pregunta ?? ""));
+        const clave = claveLinea(row.factura_id, linea);
+        return clave != null && claves.has(clave);
+      })
+      .map(mapPregunta);
   } catch (error) {
     if (esEsquemaPendiente(error)) {
       return [];
@@ -299,47 +337,45 @@ async function preguntasDeProducto(productoId: string): Promise<PreguntaAbierta[
 async function preguntasDeProveedor(proveedorId: string, textoLinea: string): Promise<PreguntaAbierta[]> {
   try {
     const supabase = getSupabaseAdminClient();
-    const norm = normalizarDescripcion(textoLinea);
-    const { data: facturas, error: facturasError } = await supabase.from("facturas").select("id").eq("proveedor_id", proveedorId).limit(100);
-    if (facturasError) {
-      throw facturasError;
+    const { data: preguntas, error: preguntasError } = await supabase
+      .from("factura_preguntas")
+      .select("id, factura_id, linea_numero, campo, pregunta, created_at, facturas!inner(proveedor_id)")
+      .eq("estado", "abierta")
+      .eq("facturas.proveedor_id", proveedorId)
+      .limit(200);
+    if (preguntasError) {
+      throw preguntasError;
     }
-    const facturaIds = (facturas ?? []).map((row) => String(row.id));
-    if (!facturaIds.length) {
+    const filas = preguntas ?? [];
+    if (!filas.length) {
       return [];
     }
-    const [preguntas, lineas] = await Promise.all([
-      supabase.from("factura_preguntas").select("id, factura_id, linea_numero, campo, pregunta, created_at").eq("estado", "abierta").in("factura_id", facturaIds).limit(50),
-      supabase.from("factura_lineas").select("factura_id, numero_linea, descripcion").in("factura_id", facturaIds).limit(200),
-    ]);
-    if (preguntas.error) {
-      throw preguntas.error;
-    }
-    if (lineas.error) {
-      throw lineas.error;
+    const facturaIds = Array.from(new Set(filas.map((row) => String(row.factura_id))));
+    const { data: lineas, error: lineasError } = await supabase
+      .from("factura_lineas")
+      .select("factura_id, numero_linea, descripcion_original, producto_normalizado")
+      .in("factura_id", facturaIds)
+      .limit(800);
+    if (lineasError) {
+      throw lineasError;
     }
     const lineasCoinciden = new Set<string>();
-    for (const row of lineas.data ?? []) {
-      const desc = normalizarDescripcion(text(row.descripcion));
-      if (norm && desc && (desc === norm || desc.includes(norm) || norm.includes(desc))) {
+    for (const row of lineas ?? []) {
+      if (
+        coincideTextoLinea(textoLinea, text(row.descripcion_original)) ||
+        coincideTextoLinea(textoLinea, text(row.producto_normalizado))
+      ) {
         lineasCoinciden.add(`${row.factura_id}:${row.numero_linea}`);
       }
     }
-    return (preguntas.data ?? [])
+    return filas
       .filter((row) => {
-        const deLinea = row.linea_numero != null && lineasCoinciden.has(`${row.factura_id}:${row.linea_numero}`);
-        const preguntaNorm = normalizarDescripcion(String(row.pregunta ?? ""));
-        const deTexto = Boolean(norm && preguntaNorm && (preguntaNorm.includes(norm) || norm.includes(preguntaNorm)));
-        return deLinea || deTexto;
+        const pregunta = String(row.pregunta ?? "");
+        const linea = numeroLineaDePregunta(num(row.linea_numero), pregunta);
+        const deLinea = claveLinea(row.factura_id, linea) != null && lineasCoinciden.has(`${row.factura_id}:${linea}`);
+        return deLinea || coincideTextoLinea(textoLinea, pregunta);
       })
-      .map((row) => ({
-        id: String(row.id),
-        facturaId: String(row.factura_id),
-        lineaNumero: num(row.linea_numero),
-        campo: text(row.campo),
-        pregunta: String(row.pregunta ?? ""),
-        creadoEn: text(row.created_at),
-      }));
+      .map(mapPregunta);
   } catch (error) {
     if (esEsquemaPendiente(error)) {
       return [];
@@ -482,6 +518,9 @@ async function contextoSinProducto(proveedorId: string, textoLinea: string) {
 }
 
 export async function leerContexto(consulta: ConsultaContexto) {
+  if (consulta.proveedor) {
+    await exigirProveedor(consulta.proveedor);
+  }
   let productoId: string | null = null;
   if (consulta.producto) {
     productoId = await resolverProductoClave(consulta.producto);

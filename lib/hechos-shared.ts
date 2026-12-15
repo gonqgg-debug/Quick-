@@ -1,4 +1,4 @@
-import { isUuid } from "@/lib/facturas-shared";
+import { isUuid, normalizarDescripcion } from "@/lib/facturas-shared";
 import { FichaError } from "@/lib/fichas-shared";
 
 export const HECHOS_SUJETOS = ["producto", "proveedor"] as const;
@@ -37,7 +37,7 @@ export const HECHOS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/contexto?producto=&proveedor=&texto=",
     describe:
-      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas y los hechos ya decididos. Manda producto (id, código de Odoo o barras) o proveedor más el texto de la línea. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
+      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas de esa línea y los hechos ya decididos. Manda producto (id, código de Odoo o barras) o proveedor más el texto de la línea. Si el proveedor no existe responde 404. Si existe y no hay alias, producto sale null y las preguntas de esa descripción. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
   },
 ] as const;
 
@@ -80,6 +80,33 @@ export function fraseRecepcion(unidades: number): string {
 
 export function fraseFusion(duplicados: readonly string[]): string {
   return frase(`Absorbió ${duplicados.join(", ")}. Los códigos de Odoo siguen como alias.`);
+}
+
+/** Número de línea citado en el texto («Línea 5: …»), o null si no hay. */
+export function lineaEnPregunta(pregunta: string): number | null {
+  const match = pregunta.match(/\bl[ií]nea\s+(\d+)\b/i);
+  if (!match) {
+    return null;
+  }
+  const numero = Number(match[1]);
+  return Number.isInteger(numero) && numero >= 1 ? numero : null;
+}
+
+export function numeroLineaDePregunta(lineaNumero: number | null | undefined, pregunta: string): number | null {
+  if (lineaNumero != null && Number.isInteger(lineaNumero) && lineaNumero >= 1) {
+    return lineaNumero;
+  }
+  return lineaEnPregunta(pregunta);
+}
+
+/** Si el texto de búsqueda y la descripción o pregunta hablan de la misma línea. */
+export function coincideTextoLinea(busqueda: string, candidato: string | null | undefined): boolean {
+  const a = normalizarDescripcion(busqueda);
+  const b = normalizarDescripcion(candidato ?? null);
+  if (!a || !b) {
+    return false;
+  }
+  return a === b || b.includes(a) || a.includes(b);
 }
 
 export function leerConsultaContexto(params: { get(name: string): string | null }): ConsultaContexto {
