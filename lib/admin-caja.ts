@@ -20,8 +20,11 @@ import {
 const LIST_MAX = 500;
 const TEXT_MAX = 500;
 const TURNO_SELECT =
+  "id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas, cajero, anulado";
+const TURNO_SELECT_BASE =
   "id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas";
-const LEDGER_SELECT = "id, fecha, caja, moneda, tipo, monto, concepto, referencia";
+const LEDGER_SELECT = "id, fecha, caja, moneda, tipo, monto, concepto, referencia, compra_id, caja_contraparte";
+const LEDGER_SELECT_BASE = "id, fecha, caja, moneda, tipo, monto, concepto, referencia";
 
 type TurnoRow = Record<string, unknown>;
 type LedgerRow = Record<string, unknown>;
@@ -67,11 +70,17 @@ function mapTurno(row: TurnoRow): CajaTurnoListItem | null {
   };
   const varianzas = getVarianzas(amounts);
   const notas = trimText(row.notas, TEXT_MAX);
+  const faltante = varianzas.varTotal < 0 ? toMoney(-varianzas.varTotal) : 0;
+  const sobrante = varianzas.varTotal > 0 ? toMoney(varianzas.varTotal) : 0;
   return {
     id,
     fecha,
     turno,
+    cajero: trimText(row.cajero, TEXT_MAX) || null,
     ...amounts,
+    anulado: row.anulado === true,
+    faltante,
+    sobrante,
     notas: notas || null,
     ...varianzas,
   };
@@ -94,58 +103,78 @@ function mapLedger(row: LedgerRow): CajaLedgerItem | null {
     monto: toMoney(row.monto),
     concepto: concepto || null,
     referencia: referencia || null,
+    compraId: typeof row.compra_id === "string" && row.compra_id ? row.compra_id : null,
+    cajaContraparte: typeof row.caja_contraparte === "string" && row.caja_contraparte ? row.caja_contraparte : null,
   };
 }
 
 export async function listCajaTurnos(fecha?: string | null): Promise<CajaTurnoListItem[]> {
   const supabase = getSupabaseAdminClient();
-  let query = supabase
-    .from("caja_turnos")
-    .select(TURNO_SELECT)
-    .order("fecha", { ascending: false })
-    .order("turno", { ascending: false })
-    .limit(LIST_MAX);
-  if (fecha && isDayKey(fecha)) {
-    query = query.eq("fecha", fecha);
+  const armar = (campos: string) => {
+    let query = supabase
+      .from("caja_turnos")
+      .select(campos)
+      .order("fecha", { ascending: false })
+      .order("turno", { ascending: false })
+      .limit(LIST_MAX);
+    if (fecha && isDayKey(fecha)) {
+      query = query.eq("fecha", fecha);
+    }
+    return query;
+  };
+  let { data, error } = await armar(TURNO_SELECT);
+  if (error && columnaFalta(error)) {
+    ({ data, error } = await armar(TURNO_SELECT_BASE));
   }
-  const { data, error } = await query;
   if (error) {
     throw error;
   }
   const parametros = await getCajaParametros();
-  return (data ?? [])
-    .map((row) => mapTurno({ ...(row as TurnoRow), tasaUsdDop: parametros.tasaUsdDop }))
+  return ((data ?? []) as unknown as TurnoRow[])
+    .map((row) => mapTurno({ ...row, tasaUsdDop: parametros.tasaUsdDop }))
     .filter((row): row is CajaTurnoListItem => Boolean(row));
 }
 
 type CajaTurnoBody = {
   fecha?: unknown;
   turno?: unknown;
+  cajero?: unknown;
   sistemaTarjeta?: unknown;
   sistemaEfectivo?: unknown;
   reportadoTarjeta?: unknown;
   reportadoEfectivo?: unknown;
   reportadoUsd?: unknown;
+  apertura?: unknown;
+  cierre?: unknown;
+  efectivo?: unknown;
+  tarjeta?: unknown;
+  usd?: unknown;
   verificado?: unknown;
+  anulado?: unknown;
   notas?: unknown;
 };
 
-function cajaTurnoPayload(body: CajaTurnoBody) {
+function columnaFalta(error: { message?: string } | null | undefined): boolean {
+  return Boolean(error?.message && /schema cache|column|does not exist/i.test(error.message));
+}
+
+function cajaTurnoPayload(body: CajaTurnoBody, opciones?: { hasta?: string }) {
   const fechaRaw = typeof body.fecha === "string" ? body.fecha.trim() : "";
-  const yesterday = yesterdayDayKey();
-  const fecha = isDayKey(fechaRaw) ? fechaRaw : yesterday;
-  if (!isDayKey(fecha) || fecha > yesterday) {
+  const hasta = opciones?.hasta ?? yesterdayDayKey();
+  const fecha = isDayKey(fechaRaw) ? fechaRaw : hasta;
+  if (!isDayKey(fecha) || fecha > hasta) {
     throw new Error("La fecha no es válida");
   }
   const turno = isCajaTurnoPeriodo(body.turno) ? body.turno : defaultTurnoPeriodo();
   return {
     fecha,
     turno,
+    cajero: trimText(body.cajero, TEXT_MAX) || null,
     sistema_tarjeta: parseAmount(body.sistemaTarjeta, 0),
-    sistema_efectivo: parseAmount(body.sistemaEfectivo, 0),
-    reportado_tarjeta: parseAmount(body.reportadoTarjeta, 0),
-    reportado_efectivo: parseAmount(body.reportadoEfectivo, 0),
-    reportado_usd: parseAmount(body.reportadoUsd, 0),
+    sistema_efectivo: parseAmount(body.sistemaEfectivo ?? body.apertura, 0),
+    reportado_tarjeta: parseAmount(body.reportadoTarjeta ?? body.tarjeta, 0),
+    reportado_efectivo: parseAmount(body.reportadoEfectivo ?? body.efectivo ?? body.cierre, 0),
+    reportado_usd: parseAmount(body.reportadoUsd ?? body.usd, 0),
     verificado: Boolean(body.verificado),
     notas: trimText(body.notas, TEXT_MAX) || null,
   };
@@ -166,10 +195,29 @@ async function mapSavedTurno(row: TurnoRow): Promise<CajaTurnoListItem> {
   return mapped;
 }
 
-export async function createCajaTurno(body: CajaTurnoBody): Promise<CajaTurnoListItem> {
-  const payload = cajaTurnoPayload(body);
+async function insertarTurno(payload: Record<string, unknown>) {
   const supabase = getSupabaseAdminClient();
-  const { data, error } = await supabase.from("caja_turnos").insert(payload).select(TURNO_SELECT).single();
+  const completo = await supabase.from("caja_turnos").insert(payload).select(TURNO_SELECT).single();
+  if (completo.error && columnaFalta(completo.error)) {
+    const { cajero: _cajero, anulado: _anulado, ...base } = payload;
+    return supabase.from("caja_turnos").insert(base).select(TURNO_SELECT_BASE).single();
+  }
+  return completo;
+}
+
+async function actualizarTurnoRow(id: string, payload: Record<string, unknown>) {
+  const supabase = getSupabaseAdminClient();
+  const completo = await supabase.from("caja_turnos").update(payload).eq("id", id).select(TURNO_SELECT).maybeSingle();
+  if (completo.error && columnaFalta(completo.error)) {
+    const { cajero: _cajero, anulado: _anulado, anulado_en: _en, anulado_por: _por, anulado_motivo: _motivo, ...base } = payload;
+    return supabase.from("caja_turnos").update(base).eq("id", id).select(TURNO_SELECT_BASE).maybeSingle();
+  }
+  return completo;
+}
+
+export async function createCajaTurno(body: CajaTurnoBody, opciones?: { hasta?: string }): Promise<CajaTurnoListItem> {
+  const payload = cajaTurnoPayload(body, opciones);
+  const { data, error } = await insertarTurno(payload);
   if (error) {
     throwCajaTurnoWriteError(error);
   }
@@ -178,19 +226,13 @@ export async function createCajaTurno(body: CajaTurnoBody): Promise<CajaTurnoLis
   return turno;
 }
 
-export async function updateCajaTurno(id: string, body: CajaTurnoBody): Promise<CajaTurnoListItem> {
+export async function updateCajaTurno(id: string, body: CajaTurnoBody, opciones?: { hasta?: string }): Promise<CajaTurnoListItem> {
   const turnoId = id.trim();
   if (!turnoId) {
     throw new Error("No encontramos el turno");
   }
-  const payload = cajaTurnoPayload(body);
-  const supabase = getSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("caja_turnos")
-    .update(payload)
-    .eq("id", turnoId)
-    .select(TURNO_SELECT)
-    .maybeSingle();
+  const payload = cajaTurnoPayload(body, opciones);
+  const { data, error } = await actualizarTurnoRow(turnoId, payload);
   if (error) {
     throwCajaTurnoWriteError(error);
   }
@@ -202,34 +244,82 @@ export async function updateCajaTurno(id: string, body: CajaTurnoBody): Promise<
   return turno;
 }
 
+export async function anularCajaTurno(id: string, actor: string, motivo: string): Promise<CajaTurnoListItem> {
+  const turnoId = id.trim();
+  if (!turnoId) {
+    throw new Error("No encontramos el turno");
+  }
+  const { data, error } = await actualizarTurnoRow(turnoId, {
+    anulado: true,
+    anulado_en: new Date().toISOString(),
+    anulado_por: actor,
+    anulado_motivo: trimText(motivo, TEXT_MAX) || null,
+    verificado: false,
+  });
+  if (error) {
+    throwCajaTurnoWriteError(error);
+  }
+  if (!data) {
+    throw new Error("No encontramos el turno");
+  }
+  const turno = await mapSavedTurno(data as TurnoRow);
+  await publishAgentEvent("turno.actualizado", { ...turno, anulado: true });
+  return turno;
+}
+
 export async function listCajaLedger(filters: {
   caja?: Caja | null;
   moneda?: CajaMoneda | null;
 }): Promise<CajaLedgerItem[]> {
   const supabase = getSupabaseAdminClient();
-  let query = supabase.from("caja_ledger").select(LEDGER_SELECT).order("fecha", { ascending: false }).limit(LIST_MAX);
-  if (filters.caja) {
-    query = query.eq("caja", filters.caja);
+  const armar = (campos: string) => {
+    let query = supabase.from("caja_ledger").select(campos).order("fecha", { ascending: false }).limit(LIST_MAX);
+    if (filters.caja) {
+      query = query.eq("caja", filters.caja);
+    }
+    if (filters.moneda) {
+      query = query.eq("moneda", filters.moneda);
+    }
+    return query;
+  };
+  let { data, error } = await armar(LEDGER_SELECT);
+  if (error && columnaFalta(error)) {
+    ({ data, error } = await armar(LEDGER_SELECT_BASE));
   }
-  if (filters.moneda) {
-    query = query.eq("moneda", filters.moneda);
-  }
-  const { data, error } = await query;
   if (error) {
     throw error;
   }
-  return (data ?? []).map((row) => mapLedger(row as LedgerRow)).filter((row): row is CajaLedgerItem => Boolean(row));
+  return ((data ?? []) as unknown as LedgerRow[]).map((row) => mapLedger(row)).filter((row): row is CajaLedgerItem => Boolean(row));
 }
 
 type CajaLedgerBody = {
   fecha?: unknown;
   caja?: unknown;
+  cajaDestino?: unknown;
   moneda?: unknown;
   tipo?: unknown;
   monto?: unknown;
   concepto?: unknown;
   referencia?: unknown;
+  compraId?: unknown;
 };
+
+function tipoLedgerDe(value: unknown): CajaLedgerTipo | "traspaso" {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (raw === "traspaso") {
+    return "traspaso";
+  }
+  if (raw === "gasto" || raw === "retiro" || raw === "salida") {
+    return "Salida";
+  }
+  if (raw === "deposito" || raw === "depósito" || raw === "entrada") {
+    return "Entrada";
+  }
+  if (isCajaLedgerTipo(value)) {
+    return value;
+  }
+  return "Entrada";
+}
 
 function cajaLedgerPayload(body: CajaLedgerBody) {
   const fechaRaw = typeof body.fecha === "string" ? body.fecha.trim() : "";
@@ -239,7 +329,11 @@ function cajaLedgerPayload(body: CajaLedgerBody) {
   }
   const caja: Caja = isCaja(body.caja) ? body.caja : "Chica";
   const moneda: CajaMoneda = isCajaMoneda(body.moneda) ? body.moneda : "DOP";
-  const tipo: CajaLedgerTipo = isCajaLedgerTipo(body.tipo) ? body.tipo : "Entrada";
+  const tipoRaw = tipoLedgerDe(body.tipo);
+  if (tipoRaw === "traspaso") {
+    throw new Error("Un traspaso se registra con createTraspasoCaja");
+  }
+  const tipo: CajaLedgerTipo = tipoRaw;
   if (caja === "Chica" && moneda === "USD") {
     throw new Error("Los USD nunca se mueven a caja chica");
   }
@@ -247,6 +341,7 @@ function cajaLedgerPayload(body: CajaLedgerBody) {
   if (!(monto > 0)) {
     throw new Error("El monto tiene que ser mayor que 0");
   }
+  const compraId = typeof body.compraId === "string" && body.compraId.trim() ? body.compraId.trim() : null;
   return {
     fecha,
     caja,
@@ -255,7 +350,28 @@ function cajaLedgerPayload(body: CajaLedgerBody) {
     monto,
     concepto: trimText(body.concepto, TEXT_MAX) || null,
     referencia: trimText(body.referencia, TEXT_MAX) || null,
+    compra_id: compraId,
   };
+}
+
+async function insertarLedger(payload: Record<string, unknown>) {
+  const supabase = getSupabaseAdminClient();
+  const completo = await supabase.from("caja_ledger").insert(payload).select(LEDGER_SELECT).single();
+  if (completo.error && columnaFalta(completo.error)) {
+    const { compra_id: _compra, caja_contraparte: _contra, ...base } = payload;
+    return supabase.from("caja_ledger").insert(base).select(LEDGER_SELECT_BASE).single();
+  }
+  return completo;
+}
+
+async function actualizarLedgerRow(id: string, payload: Record<string, unknown>) {
+  const supabase = getSupabaseAdminClient();
+  const completo = await supabase.from("caja_ledger").update(payload).eq("id", id).select(LEDGER_SELECT).maybeSingle();
+  if (completo.error && columnaFalta(completo.error)) {
+    const { compra_id: _compra, caja_contraparte: _contra, ...base } = payload;
+    return supabase.from("caja_ledger").update(base).eq("id", id).select(LEDGER_SELECT_BASE).maybeSingle();
+  }
+  return completo;
 }
 
 function mapSavedLedger(row: LedgerRow): CajaLedgerItem {
@@ -266,10 +382,12 @@ function mapSavedLedger(row: LedgerRow): CajaLedgerItem {
   return mapped;
 }
 
-export async function createCajaLedger(body: CajaLedgerBody): Promise<CajaLedgerItem> {
+export async function createCajaLedger(body: CajaLedgerBody): Promise<CajaLedgerItem | CajaLedgerItem[]> {
+  if (tipoLedgerDe(body.tipo) === "traspaso" || isCaja(body.cajaDestino)) {
+    return createTraspasoCaja(body);
+  }
   const payload = cajaLedgerPayload(body);
-  const supabase = getSupabaseAdminClient();
-  const { data, error } = await supabase.from("caja_ledger").insert(payload).select(LEDGER_SELECT).single();
+  const { data, error } = await insertarLedger(payload);
   if (error) {
     throw error;
   }
@@ -278,19 +396,36 @@ export async function createCajaLedger(body: CajaLedgerBody): Promise<CajaLedger
   return ledger;
 }
 
+export async function createTraspasoCaja(body: CajaLedgerBody): Promise<CajaLedgerItem[]> {
+  const origen: Caja = isCaja(body.caja) ? body.caja : "Fuerte";
+  const destino: Caja = isCaja(body.cajaDestino) ? body.cajaDestino : origen === "Fuerte" ? "Chica" : "Fuerte";
+  if (origen === destino) {
+    throw new Error("El traspaso tiene que ir a la otra caja");
+  }
+  const salida = cajaLedgerPayload({ ...body, caja: origen, tipo: "Salida" });
+  const entrada = cajaLedgerPayload({ ...body, caja: destino, tipo: "Entrada" });
+  const { data: dataSalida, error: errorSalida } = await insertarLedger({ ...salida, caja_contraparte: destino });
+  if (errorSalida) {
+    throw errorSalida;
+  }
+  const { data: dataEntrada, error: errorEntrada } = await insertarLedger({ ...entrada, caja_contraparte: origen });
+  if (errorEntrada) {
+    throw errorEntrada;
+  }
+  const items = [mapSavedLedger(dataSalida as LedgerRow), mapSavedLedger(dataEntrada as LedgerRow)];
+  for (const ledger of items) {
+    await publishAgentEvent("ledger.creado", { ...ledger });
+  }
+  return items;
+}
+
 export async function updateCajaLedger(id: string, body: CajaLedgerBody): Promise<CajaLedgerItem> {
   const ledgerId = id.trim();
   if (!ledgerId) {
     throw new Error("No encontramos el movimiento");
   }
   const payload = cajaLedgerPayload(body);
-  const supabase = getSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("caja_ledger")
-    .update(payload)
-    .eq("id", ledgerId)
-    .select(LEDGER_SELECT)
-    .maybeSingle();
+  const { data, error } = await actualizarLedgerRow(ledgerId, payload);
   if (error) {
     throw error;
   }

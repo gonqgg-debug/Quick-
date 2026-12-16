@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAgentApi, requireAgentRol } from "@/lib/agent-auth";
+import { guardarVentaAgente } from "@/lib/agent-escritura";
 import { listAgentVentas, parseAgentRange } from "@/lib/agent-read";
-import { parseVentaInput, upsertVentaDiaria } from "@/lib/admin-ventas";
+import { leerJson } from "@/lib/agent-fichas-http";
+import { exigirAprobacionSensible } from "@/lib/agent-sensible";
+import { parseVentaInput } from "@/lib/admin-ventas";
+import { FichaError } from "@/lib/fichas-shared";
 
 export const dynamic = "force-dynamic";
 
@@ -27,17 +31,16 @@ export async function POST(request: NextRequest) {
   if (rol instanceof NextResponse) {
     return rol;
   }
-  let body: { fecha?: unknown; monto?: unknown; ventaReal?: unknown; venta_real?: unknown };
   try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "El cuerpo no es un JSON válido." }, { status: 400 });
-  }
-  try {
+    const body = await leerJson(request);
     const parsed = parseVentaInput(body);
-    const venta = await upsertVentaDiaria(parsed.fecha, parsed.monto);
+    const aprobacion = parsed.anteriorAAyer ? exigirAprobacionSensible(body) : null;
+    const venta = await guardarVentaAgente(body, rol, aprobacion);
     return NextResponse.json({ venta });
   } catch (error) {
+    if (error instanceof FichaError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     const message = error instanceof Error ? error.message : "No pudimos guardar la venta";
     const status = message === "La fecha no es válida" || message.startsWith("El monto") ? 400 : 500;
     if (status === 500) {

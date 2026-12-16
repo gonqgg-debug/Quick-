@@ -18,6 +18,8 @@ import {
   lineaRestaStock,
   parseCodigosBarras,
   leerCanalesPedido,
+  leerNotasProveedor,
+  NOTAS_PROVEEDOR_MAX,
   parseCalendario,
   parseFichaProducto,
   puedeAprobarPedido,
@@ -93,6 +95,16 @@ assert(leerCanalesPedido("whatsapp, visita").join(",") === "whatsapp,visita", "v
 assert(leerCanalesPedido(["whatsapp", "visita", "whatsapp"]).join(",") === "whatsapp,visita", "la lista no duplica");
 const canales = parseCalendario({ canalPedido: ["whatsapp", "portal"] });
 assert(canales.canalPedido?.join(",") === "whatsapp,portal", "el PATCH guarda varios canales");
+const minimos = parseCalendario({ pedidoMinimo: 5000, pedidoMinimoCajas: 10 });
+assert(minimos.pedidoMinimoMonto === 5000 && minimos.pedidoMinimo === 5000 && minimos.pedidoMinimoCajas === 10, "pedidoMinimo es el monto en RD$ y las cajas van aparte");
+assert(leerNotasProveedor("ok") === "ok", "las notas cortas pasan");
+let notasLargas = false;
+try {
+  leerNotasProveedor("x".repeat(NOTAS_PROVEEDOR_MAX + 1));
+} catch (error) {
+  notasLargas = error instanceof FichaError && error.status === 400;
+}
+assert(notasLargas, "notas de más de 8000 responden 400");
 
 const parcial = parseFichaProducto({ notas: "nevera", formaVenta: "unidad" });
 assert(parcial.patch.notas === "nevera" && parcial.patch.formaVenta === "unidad" && !("contenido" in parcial.patch) && !("precio" in parcial.patch), "el PATCH solo toca los campos enviados");
@@ -210,7 +222,9 @@ assert(teorica === -3, "el teórico del conteo no incluye el propio ajuste ni la
 const sugerido = sugerirCantidad({ maximo: 50, existencia: 11, unidadesPorCaja: 12, ultimoCosto: 18.5, unidadesVendidas28: 56 });
 assert(sugerido.cajas === 4 && sugerido.unidades === 48 && sugerido.velocidadDiaria === 2 && sugerido.ultimoCosto === 18.5, "el pedido sugerido redondea hacia arriba a la caja y trae el costo y la velocidad");
 assert(sugerirCantidad({ maximo: 10, existencia: 10, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 0 }).cajas === 0, "si ya está en el máximo no se piden cajas");
-assert(sugerirCantidad({ maximo: null, existencia: 2, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 0 }).motivo === "Sin máximo", "sin máximo no se inventa un pedido");
+assert(sugerirCantidad({ maximo: null, existencia: 2, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 0 }).motivo === "Sin máximo", "sin máximo y sin venta no se inventa un pedido");
+const cobertura = sugerirCantidad({ maximo: null, existencia: 2, unidadesPorCaja: 6, ultimoCosto: null, unidadesVendidas28: 28 });
+assert(cobertura.cajas === 1 && cobertura.unidades === 6 && cobertura.motivo === "Sin máximo: 7 días de venta", "sin máximo pide 7 días de venta");
 
 assert(!puedeAprobarPedido("rodrigo") && !puedeAprobarPedido("phillip") && puedeAprobarPedido("persona"), "un bot no aprueba un pedido");
 let botAprueba = false;

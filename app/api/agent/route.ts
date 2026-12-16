@@ -11,6 +11,7 @@ import { FOTOS_INTERNAS_AGENT_ENDPOINTS } from "@/lib/fotos-internas-shared";
 import { HECHOS_AGENT_ENDPOINTS } from "@/lib/hechos-shared";
 import { OPERACION_AGENT_ENDPOINTS } from "@/lib/operacion-shared";
 import { POS_AGENT_ENDPOINTS } from "@/lib/pos-domain";
+import { ESCRITURA_AGENT_ENDPOINTS } from "@/lib/agent-escritura-shared";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +48,6 @@ export async function GET(request: NextRequest) {
     endpoints: [
       { method: "GET", path: "/api/agent/metas?fecha=YYYY-MM-DD", describe: "Meta del día (la misma que Hoy) y la venta de esa fecha, en cuanto está guardada. Trae metaAcumulada a la fecha y deficit (meta acumulada menos ventas; positivo si va por debajo). Con mes=YYYY-MM devuelve cada día del mes y el acumulado hasta hoy." },
       { method: "GET", path: "/api/agent/ventas?fecha=YYYY-MM-DD", describe: "Ventas diarias de un día, o from y to (máximo 93 días)" },
-      { method: "POST", path: "/api/agent/ventas", describe: "Rodrigo guarda la venta del día. JSON: fecha YYYY-MM-DD y monto (también vale ventaReal). Hasta ayer. Si ese día ya existe, lo actualiza." },
       { method: "GET", path: "/api/agent/compras?from=YYYY-MM-DD&to=YYYY-MM-DD", describe: "Facturas con fecha en el rango, incluyendo rnc, ncf y tieneCaptura" },
       { method: "POST", path: "/api/agent/compras", describe: "Registra una factura. JSON o multipart: proveedorNombre o proveedorId, monto, fecha, rnc, ncf y captura (archivo o capturaBase64). JPG, PNG, WebP o PDF, máximo 4 MB." },
       { method: "GET", path: "/api/agent/compras/{id}", describe: "Una compra, con medio de pago, movimiento y el historial de quién cambió qué." },
@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
       ...FOTOS_INTERNAS_AGENT_ENDPOINTS,
       ...DUPLICADOS_AGENT_ENDPOINTS,
       ...HECHOS_AGENT_ENDPOINTS,
+      ...ESCRITURA_AGENT_ENDPOINTS,
     ],
   });
 }

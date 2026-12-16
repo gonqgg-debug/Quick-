@@ -10,6 +10,7 @@ import {
   FichaError,
   fotoDesdeBase64,
   mimeFoto,
+  leerNotasProveedor,
   parseCalendario,
   parseCodigosBarras,
   parseContacto,
@@ -1042,23 +1043,42 @@ const CALENDARIO_VACIO: CalendarioProveedor = {
   frecuenciaDias: null,
   canalPedido: [],
   pedidoMinimo: null,
+  pedidoMinimoMonto: null,
+  pedidoMinimoCajas: null,
   entregaFacturaConsolidada: false,
 };
+
+const CALENDARIO_SELECT =
+  "dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, pedido_minimo_monto, pedido_minimo_cajas, entrega_factura_consolidada";
+const CALENDARIO_SELECT_BASE =
+  "dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, entrega_factura_consolidada";
 
 function mapCalendario(row: Record<string, unknown> | null): CalendarioProveedor {
   if (!row) {
     return CALENDARIO_VACIO;
   }
   const dias = (value: unknown): DiaSemana[] => (Array.isArray(value) ? value.map((item) => String(item) as DiaSemana) : []);
+  const monto = num(row.pedido_minimo_monto) ?? num(row.pedido_minimo);
   return {
     diasPedido: dias(row.dias_pedido),
     diasEntrega: dias(row.dias_entrega),
     leadTimeDias: num(row.lead_time_dias),
     frecuenciaDias: num(row.frecuencia_dias),
     canalPedido: leerCanalesPedido(row.canal_pedido),
-    pedidoMinimo: num(row.pedido_minimo),
+    pedidoMinimo: monto,
+    pedidoMinimoMonto: monto,
+    pedidoMinimoCajas: num(row.pedido_minimo_cajas),
     entregaFacturaConsolidada: row.entrega_factura_consolidada === true,
   };
+}
+
+async function leerCalendarioProveedor(id: string) {
+  const supabase = getSupabaseAdminClient();
+  const completo = await supabase.from("proveedores").select(CALENDARIO_SELECT).eq("id", id).maybeSingle();
+  if (completo.error && /pedido_minimo_monto|pedido_minimo_cajas|schema cache/i.test(completo.error.message)) {
+    return supabase.from("proveedores").select(CALENDARIO_SELECT_BASE).eq("id", id).maybeSingle();
+  }
+  return completo;
 }
 
 async function exigirProveedor(id: string): Promise<Proveedor> {
@@ -1075,13 +1095,8 @@ async function exigirProveedor(id: string): Promise<Proveedor> {
 
 export async function fichaProveedorPublica(id: string, rol: string) {
   const proveedor = await exigirProveedor(id);
-  const supabase = getSupabaseAdminClient();
   const [calendarioRow, contactos] = await Promise.all([
-    supabase
-      .from("proveedores")
-      .select("dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, entrega_factura_consolidada")
-      .eq("id", id)
-      .maybeSingle(),
+    leerCalendarioProveedor(id),
     listarContactos(id, rol),
   ]);
   const calendario = calendarioRow.error && esEsquemaPendiente(calendarioRow.error) ? CALENDARIO_VACIO : mapCalendario((calendarioRow.data ?? null) as Record<string, unknown> | null);
@@ -1141,7 +1156,7 @@ export async function actualizarProveedorFicha(id: string, body: Record<string, 
     }
   }
   if ("notas" in body) {
-    base.notas = text(body.notas);
+    base.notas = leerNotasProveedor(body.notas);
   }
   if (Object.keys(base).length) {
     await updateProveedor(id, base);
@@ -1164,8 +1179,12 @@ export async function actualizarProveedorFicha(id: string, body: Record<string, 
     if ("canalPedido" in calendario) {
       payload.canal_pedido = calendario.canalPedido?.length ? calendario.canalPedido.join(",") : null;
     }
-    if ("pedidoMinimo" in calendario) {
-      payload.pedido_minimo = calendario.pedidoMinimo;
+    if ("pedidoMinimoMonto" in calendario || "pedidoMinimo" in calendario) {
+      payload.pedido_minimo = calendario.pedidoMinimoMonto ?? calendario.pedidoMinimo;
+      payload.pedido_minimo_monto = calendario.pedidoMinimoMonto ?? calendario.pedidoMinimo;
+    }
+    if ("pedidoMinimoCajas" in calendario) {
+      payload.pedido_minimo_cajas = calendario.pedidoMinimoCajas;
     }
     if ("entregaFacturaConsolidada" in calendario) {
       payload.entrega_factura_consolidada = calendario.entregaFacturaConsolidada;
@@ -1352,10 +1371,12 @@ export async function adjuntarFichaProveedores<T extends { id: string }>(proveed
   try {
     const supabase = getSupabaseAdminClient();
     const ids = proveedores.map((proveedor) => proveedor.id);
-    const [calendario, contactos] = await Promise.all([
-      supabase.from("proveedores").select("id, dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, entrega_factura_consolidada").in("id", ids),
-      supabase.from("proveedor_contactos").select("id, proveedor_id, nombre, telefono, whatsapp, rol, lineas_marcas, principal").in("proveedor_id", ids),
-    ]);
+    const calendarioCompleto = await supabase.from("proveedores").select(`id, ${CALENDARIO_SELECT}`).in("id", ids);
+    const calendario =
+      calendarioCompleto.error && /pedido_minimo_monto|pedido_minimo_cajas|schema cache/i.test(calendarioCompleto.error.message)
+        ? await supabase.from("proveedores").select(`id, ${CALENDARIO_SELECT_BASE}`).in("id", ids)
+        : calendarioCompleto;
+    const contactos = await supabase.from("proveedor_contactos").select("id, proveedor_id, nombre, telefono, whatsapp, rol, lineas_marcas, principal").in("proveedor_id", ids);
     if (calendario.error && esEsquemaPendiente(calendario.error)) {
       return proveedores.map((proveedor) => ({ ...proveedor, calendario: CALENDARIO_VACIO, contactos: [] as ContactoPublico[] }));
     }

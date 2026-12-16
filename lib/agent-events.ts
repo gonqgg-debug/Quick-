@@ -4,6 +4,7 @@ export const AGENT_EVENT_TYPES = [
   "venta.guardada",
   "compra.creada",
   "compra.actualizada",
+  "compra.eliminada",
   "proveedor.creado",
   "proveedor.actualizado",
   "turno.creado",

@@ -10,6 +10,8 @@ export type CajaParametros = {
   saldoInicialCajaChicaDop: number;
   objetivoCajaChicaDop: number;
   tasaUsdDop: number;
+  saldoInicialBancoDop: number;
+  saldoInicialDisashopDop: number;
 };
 
 export type CajaTurno = {
@@ -46,6 +48,8 @@ export type CajaAsignacionSugerida = {
 
 const QUERY_LIMIT = 2000;
 const PARAMETROS_FIELDS =
+  "saldo_inicial_caja_fuerte_dop, saldo_inicial_caja_fuerte_usd, saldo_inicial_caja_chica_dop, objetivo_caja_chica_dop, tasa_usd_dop, saldo_inicial_banco_dop, saldo_inicial_disashop_dop";
+const PARAMETROS_FIELDS_BASE =
   "saldo_inicial_caja_fuerte_dop, saldo_inicial_caja_fuerte_usd, saldo_inicial_caja_chica_dop, objetivo_caja_chica_dop, tasa_usd_dop";
 const TURNO_FIELDS =
   "reportado_efectivo, reportado_usd, reportado_tarjeta, sistema_tarjeta, sistema_efectivo, verificado";
@@ -79,6 +83,8 @@ function mapParametros(data: Record<string, unknown> | null): CajaParametros {
     saldoInicialCajaChicaDop: toMoney(data.saldo_inicial_caja_chica_dop),
     objetivoCajaChicaDop: toMoney(data.objetivo_caja_chica_dop),
     tasaUsdDop: toMoney(data.tasa_usd_dop),
+    saldoInicialBancoDop: toMoney(data.saldo_inicial_banco_dop),
+    saldoInicialDisashopDop: toMoney(data.saldo_inicial_disashop_dop),
   };
 }
 
@@ -116,9 +122,19 @@ async function listAll<T>(
 
 async function listTurnosVerificados(): Promise<Record<string, unknown>[]> {
   const supabase = getSupabaseAdminClient();
-  return listAll<Record<string, unknown>>(async (from, to) =>
-    supabase.from("caja_turnos").select(TURNO_FIELDS).eq("verificado", true).range(from, to)
-  );
+  try {
+    return await listAll<Record<string, unknown>>(async (from, to) =>
+      supabase.from("caja_turnos").select(TURNO_FIELDS).eq("verificado", true).eq("anulado", false).range(from, to)
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? "");
+    if (!/anulado|schema cache/i.test(message)) {
+      throw error;
+    }
+    return listAll<Record<string, unknown>>(async (from, to) =>
+      supabase.from("caja_turnos").select(TURNO_FIELDS).eq("verificado", true).range(from, to)
+    );
+  }
 }
 
 function turnosConTasa(rows: Record<string, unknown>[], tasaUsdDop: number): CajaTurno[] {
@@ -173,10 +189,52 @@ function balanceFrom(
 export async function getCajaParametros(): Promise<CajaParametros> {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase.from("caja_parametros").select(PARAMETROS_FIELDS).limit(1).maybeSingle();
+  if (error && /saldo_inicial_banco|saldo_inicial_disashop|schema cache/i.test(error.message)) {
+    const plano = await supabase.from("caja_parametros").select(PARAMETROS_FIELDS_BASE).limit(1).maybeSingle();
+    if (plano.error) {
+      throw plano.error;
+    }
+    return mapParametros(plano.data as Record<string, unknown> | null);
+  }
   if (error) {
     throw error;
   }
   return mapParametros(data as Record<string, unknown> | null);
+}
+
+const PARAMETROS_DB: Record<keyof CajaParametros, string> = {
+  saldoInicialCajaFuerteDop: "saldo_inicial_caja_fuerte_dop",
+  saldoInicialCajaFuerteUsd: "saldo_inicial_caja_fuerte_usd",
+  saldoInicialCajaChicaDop: "saldo_inicial_caja_chica_dop",
+  objetivoCajaChicaDop: "objetivo_caja_chica_dop",
+  tasaUsdDop: "tasa_usd_dop",
+  saldoInicialBancoDop: "saldo_inicial_banco_dop",
+  saldoInicialDisashopDop: "saldo_inicial_disashop_dop",
+};
+
+export async function updateCajaParametros(patch: Partial<CajaParametros>): Promise<CajaParametros> {
+  const payload: Record<string, number> = {};
+  for (const [campo, columna] of Object.entries(PARAMETROS_DB) as Array<[keyof CajaParametros, string]>) {
+    if (patch[campo] != null) {
+      payload[columna] = toMoney(patch[campo]);
+    }
+  }
+  if (!Object.keys(payload).length) {
+    return getCajaParametros();
+  }
+  const supabase = getSupabaseAdminClient();
+  const actual = await supabase.from("caja_parametros").select("id").limit(1).maybeSingle();
+  if (actual.error) {
+    throw actual.error;
+  }
+  if (!actual.data?.id) {
+    throw new Error("No hay parámetros de caja configurados");
+  }
+  const { error } = await supabase.from("caja_parametros").update(payload).eq("id", actual.data.id);
+  if (error) {
+    throw error;
+  }
+  return getCajaParametros();
 }
 
 /** DOP cash of the shift after removing the USD portion converted at `tasa_usd_dop`. */

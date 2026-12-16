@@ -147,3 +147,79 @@ export async function listarMovimientos(filtro: { desde?: string | null; hasta?:
   }
   return movimientos;
 }
+
+async function pagosDeMovimiento(id: string): Promise<number> {
+  const supabase = getSupabaseAdminClient();
+  const { count, error } = await supabase.from("factura_pagos").select("id", { count: "exact", head: true }).eq("movimiento_id", id);
+  if (error && /schema cache|does not exist/i.test(error.message)) {
+    return 0;
+  }
+  if (error) {
+    throw error;
+  }
+  return count ?? 0;
+}
+
+export async function actualizarMovimientoBanco(id: string, body: Record<string, unknown>) {
+  const movimientoId = id.trim();
+  if (!movimientoId) {
+    throw new Error("No encontramos ese movimiento");
+  }
+  if ((await pagosDeMovimiento(movimientoId)) > 0) {
+    throw new Error("Ese movimiento ya está conciliado");
+  }
+  const payload: Record<string, unknown> = {};
+  if ("fecha" in body) {
+    const fecha = typeof body.fecha === "string" ? body.fecha.trim() : "";
+    if (!isDayKey(fecha)) {
+      throw new Error("La fecha tiene que ser YYYY-MM-DD");
+    }
+    payload.fecha = fecha;
+  }
+  if ("descripcion" in body) {
+    payload.descripcion = texto(body.descripcion, 500);
+  }
+  if ("referencia" in body) {
+    payload.referencia = texto(body.referencia, 160);
+  }
+  if ("monto" in body) {
+    const monto = toMoney(body.monto);
+    if (!(monto > 0) && monto !== 0) {
+      throw new Error("El monto no es válido");
+    }
+    payload.monto = monto;
+  }
+  if ("tipo" in body) {
+    payload.tipo = body.tipo === "credito" ? "credito" : "debito";
+  }
+  if (!Object.keys(payload).length) {
+    throw new Error("No hay cambios");
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("banco_movimientos").update(payload).eq("id", movimientoId).select("id, banco, cuenta, fecha, descripcion, referencia, tipo, monto").maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error("No encontramos ese movimiento");
+  }
+  return data;
+}
+
+export async function borrarMovimientoBanco(id: string) {
+  const movimientoId = id.trim();
+  if (!movimientoId) {
+    throw new Error("No encontramos ese movimiento");
+  }
+  if ((await pagosDeMovimiento(movimientoId)) > 0) {
+    throw new Error("Ese movimiento ya está conciliado");
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.from("banco_movimientos").delete().eq("id", movimientoId).select("id").maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new Error("No encontramos ese movimiento");
+  }
+}

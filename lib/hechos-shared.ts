@@ -25,8 +25,8 @@ export type CandidatoContexto = {
 export class AmbiguoError extends FichaError {
   candidatos: CandidatoContexto[];
 
-  constructor(candidatos: CandidatoContexto[]) {
-    super("Hay más de un producto para esa clave", 409);
+  constructor(candidatos: CandidatoContexto[], sujeto: "producto" | "proveedor" = "producto") {
+    super(sujeto === "proveedor" ? "Hay más de un proveedor para esa clave" : "Hay más de un producto para esa clave", 409);
     this.name = "AmbiguoError";
     this.candidatos = candidatos;
   }
@@ -37,7 +37,7 @@ export const HECHOS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/contexto?producto=&proveedor=&texto=",
     describe:
-      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas de esa línea y los hechos ya decididos de ese producto. Manda producto (id, código de Odoo o barras), o proveedor (id o nombre) solo, o proveedor más el texto de la línea. El bloque proveedor trae notas completas, calendario (días, canalPedido como lista, pedidoMinimo sin unidad: monto o cajas, míralo con las notas) y contactos sin teléfono. Si el proveedor no existe responde 404; si el nombre es ambiguo, 409. Si existe y no hay alias, producto sale null, las preguntas de esa descripción y solo los hechos de esa línea, no los de todo el proveedor. velocidadDiaria sale aunque no haya máximo; cajas y unidades siguen null sin máximo. El texto de un hecho de más de 500 caracteres termina en …. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
+      "Junta ficha, existencia, últimos movimientos, edad del último conteo, proveedores con presentación y alias, fotos internas (sin bytes), preguntas abiertas de esa línea y los hechos ya decididos de ese producto. Manda producto (id, código de Odoo o barras), o proveedor (id o nombre) solo, o proveedor más el texto de la línea. El bloque proveedor trae notas completas, calendario (días, canalPedido como lista, pedidoMinimoMonto en RD$ y pedidoMinimoCajas) y contactos sin teléfono. Si el proveedor no existe responde 404; si el nombre es ambiguo, 409 con 'Hay más de un proveedor para esa clave'. Si existe y no hay alias, producto sale null, las preguntas de esa descripción y solo los hechos de esa línea, no los de todo el proveedor. velocidadDiaria sale aunque no haya máximo; sin máximo, cajas y unidades cubren 7 días de venta. El texto de un hecho de más de 500 caracteres termina en …. No mueve stock, no aprueba pedidos y no trae teléfonos ni chats. Cada bloque dice de qué tabla sale.",
   },
 ] as const;
 

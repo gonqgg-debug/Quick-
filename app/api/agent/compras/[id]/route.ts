@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAgentApi, requireAgentRol } from "@/lib/agent-auth";
+import { borrarCompraAgente } from "@/lib/agent-escritura";
+import { escrituraRodrigo, responderEscritura } from "@/lib/agent-escritura-http";
 import { compraFailure, getCompraPublica, listarCambiosCompra, updateCompra } from "@/lib/admin-compras";
 import { readCompraBody } from "@/lib/compra-request";
 
@@ -44,5 +46,18 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     console.error("[agent] compras update", error);
     const failure = compraFailure(error, "No pudimos guardar la compra");
     return NextResponse.json({ error: failure.error, compra: failure.compra }, { status: failure.status });
+  }
+}
+
+export async function DELETE(request: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await escrituraRodrigo(request, { sensible: true });
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+  try {
+    const compra = await borrarCompraAgente(params.id, auth.rol, auth.aprobacion!);
+    return NextResponse.json({ compra, eliminada: true });
+  } catch (error) {
+    return responderEscritura(error, "No pudimos borrar la compra", "[agent] compra delete");
   }
 }

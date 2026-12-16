@@ -11,6 +11,7 @@ export type CajaTurnoListItem = {
   id: string;
   fecha: string;
   turno: CajaTurnoPeriodo;
+  cajero: string | null;
   sistemaTarjeta: number;
   sistemaEfectivo: number;
   reportadoTarjeta: number;
@@ -18,6 +19,9 @@ export type CajaTurnoListItem = {
   reportadoUsd: number;
   tasaUsdDop: number;
   verificado: boolean;
+  anulado: boolean;
+  faltante: number;
+  sobrante: number;
   notas: string | null;
 } & CajaVarianzas;
 
@@ -30,6 +34,8 @@ export type CajaLedgerItem = {
   monto: number;
   concepto: string | null;
   referencia: string | null;
+  compraId: string | null;
+  cajaContraparte: string | null;
 };
 
 export const CAJA_TABS = [

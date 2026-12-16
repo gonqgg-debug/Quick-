@@ -295,21 +295,32 @@ async function resolverProveedor(clave: string): Promise<string> {
     }
     return String(data.id);
   }
-  const { data, error } = await supabase.from("proveedores").select("id, nombre").limit(400);
-  if (error) {
-    throw error;
+  const needle = clave.trim();
+  const seguro = needle.replace(/[%_,()]/g, " ");
+  const [exactasRes, incluyeRes] = await Promise.all([
+    supabase.from("proveedores").select("id, nombre").ilike("nombre", seguro).limit(8),
+    supabase.from("proveedores").select("id, nombre").ilike("nombre", `%${seguro}%`).limit(8),
+  ]);
+  if (exactasRes.error) {
+    throw exactasRes.error;
   }
-  const needle = clave.trim().toLowerCase();
-  const filas = (data ?? [])
-    .map((row) => ({ id: String(row.id), nombre: String(row.nombre ?? "").trim() }))
-    .filter((row) => row.nombre);
-  const exactas = filas.filter((row) => row.nombre.toLowerCase() === needle);
-  const candidatas = exactas.length ? exactas : filas.filter((row) => row.nombre.toLowerCase().includes(needle));
+  if (incluyeRes.error) {
+    throw incluyeRes.error;
+  }
+  const mapear = (rows: Array<{ id: unknown; nombre: unknown }> | null) =>
+    (rows ?? [])
+      .map((row) => ({ id: String(row.id), nombre: String(row.nombre ?? "").trim() }))
+      .filter((row) => row.nombre);
+  const exactas = mapear(exactasRes.data).filter((row) => row.nombre.toLowerCase() === needle.toLowerCase());
+  const candidatas = exactas.length ? exactas : mapear(incluyeRes.data);
   if (!candidatas.length) {
     throw new FichaError("No encontramos ese proveedor", 404);
   }
   if (candidatas.length > 1) {
-    throw new AmbiguoError(candidatas.slice(0, 8).map((row) => ({ id: row.id, nombre: row.nombre, codigoOdoo: null })));
+    throw new AmbiguoError(
+      candidatas.slice(0, 8).map((row) => ({ id: row.id, nombre: row.nombre, codigoOdoo: null })),
+      "proveedor"
+    );
   }
   return candidatas[0].id;
 }

@@ -61,7 +61,9 @@ const ambiguo = new AmbiguoError([
   { id: "a", nombre: "Coca 1L", codigoOdoo: "CC1" },
   { id: "b", nombre: "Coca 1000ml", codigoOdoo: "CC2" },
 ]);
-assert(ambiguo.status === 409 && ambiguo.candidatos.length === 2, "clave ambigua responde 409 con candidatos");
+assert(ambiguo.status === 409 && ambiguo.candidatos.length === 2 && /producto/.test(ambiguo.message), "clave ambigua de producto responde 409");
+const ambiguoProveedor = new AmbiguoError([{ id: "p1", nombre: "Bepensa", codigoOdoo: null }, { id: "p2", nombre: "Bepensa Norte", codigoOdoo: null }], "proveedor");
+assert(/proveedor/.test(ambiguoProveedor.message) && ambiguoProveedor.status === 409, "clave ambigua de proveedor dice proveedor");
 
 assert(fraseAlias("coca cola 1l").includes("coca cola 1l"), "el alias cita la descripción");
 assert(fraseLigue(3, "Coca 1L").includes("línea 3"), "el ligue cita el número de línea");
@@ -107,7 +109,9 @@ for (const endpoint of HECHOS_AGENT_ENDPOINTS) {
   assert(/solo los hechos de esa línea/i.test(endpoint.describe), `${endpoint.path} filtra hechos si no hay alias`);
   assert(/velocidadDiaria sale aunque no haya máximo/i.test(endpoint.describe), `${endpoint.path} no apaga la velocidad sin máximo`);
   assert(/canalPedido como lista/i.test(endpoint.describe), `${endpoint.path} admite varios canales`);
-  assert(/pedidoMinimo sin unidad/i.test(endpoint.describe), `${endpoint.path} aclara pedidoMinimo`);
+  assert(/pedidoMinimoMonto/i.test(endpoint.describe) && /pedidoMinimoCajas/i.test(endpoint.describe), `${endpoint.path} separa monto y cajas`);
+  assert(/7 días de venta/i.test(endpoint.describe), `${endpoint.path} cubre 7 días si no hay máximo`);
+  assert(/Hay más de un proveedor/i.test(endpoint.describe), `${endpoint.path} documenta el 409 de proveedor`);
   assert(/500 caracteres/i.test(endpoint.describe), `${endpoint.path} avisa el recorte de hechos`);
 }
 

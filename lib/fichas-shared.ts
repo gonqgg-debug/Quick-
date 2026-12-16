@@ -533,13 +533,32 @@ export function contactoParaRol(
   return { ...base, telefono: contacto.telefono, whatsapp: contacto.whatsapp };
 }
 
+export const NOTAS_PROVEEDOR_MAX = 8000;
+
+export function leerNotasProveedor(value: unknown): string | null {
+  if (value == null || value === "") {
+    return null;
+  }
+  if (typeof value !== "string") {
+    throw new FichaError("Las notas tienen que ser texto");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > NOTAS_PROVEEDOR_MAX) {
+    throw new FichaError(`Las notas no pueden pasar de ${NOTAS_PROVEEDOR_MAX} caracteres`);
+  }
+  return trimmed || null;
+}
+
 export type CalendarioProveedor = {
   diasPedido: DiaSemana[];
   diasEntrega: DiaSemana[];
   leadTimeDias: number | null;
   frecuenciaDias: number | null;
   canalPedido: CanalPedido[];
+  /** Alias de pedidoMinimoMonto (RD$). Se mantiene para no romper clientes viejos. */
   pedidoMinimo: number | null;
+  pedidoMinimoMonto: number | null;
+  pedidoMinimoCajas: number | null;
   entregaFacturaConsolidada: boolean;
 };
 
@@ -607,15 +626,29 @@ export function parseCalendario(body: Record<string, unknown>): Partial<Calendar
       calendario.canalPedido = canales;
     }
   }
-  if ("pedidoMinimo" in body) {
-    if (body.pedidoMinimo == null || body.pedidoMinimo === "") {
+  if ("pedidoMinimoMonto" in body || "pedidoMinimo" in body) {
+    const raw = "pedidoMinimoMonto" in body ? body.pedidoMinimoMonto : body.pedidoMinimo;
+    if (raw == null || raw === "") {
+      calendario.pedidoMinimoMonto = null;
       calendario.pedidoMinimo = null;
     } else {
-      const minimo = numero(body.pedidoMinimo);
+      const minimo = numero(raw);
       if (minimo == null || minimo < 0) {
-        throw new FichaError("El pedido mínimo no es válido");
+        throw new FichaError("El pedido mínimo en RD$ no es válido");
       }
+      calendario.pedidoMinimoMonto = minimo;
       calendario.pedidoMinimo = minimo;
+    }
+  }
+  if ("pedidoMinimoCajas" in body) {
+    if (body.pedidoMinimoCajas == null || body.pedidoMinimoCajas === "") {
+      calendario.pedidoMinimoCajas = null;
+    } else {
+      const cajas = numero(body.pedidoMinimoCajas);
+      if (cajas == null || cajas < 0) {
+        throw new FichaError("El pedido mínimo en cajas no es válido");
+      }
+      calendario.pedidoMinimoCajas = cajas;
     }
   }
   if ("entregaFacturaConsolidada" in body) {
@@ -882,10 +915,14 @@ export function sugerirCantidad(input: {
 }): SugeridoLinea {
   const velocidadDiaria = redondear(Math.max(0, input.unidadesVendidas28) / 28, 4);
   const ultimoCosto = input.ultimoCosto;
-  if (input.maximo == null) {
+  const coberturaDias = 7;
+  const objetivo =
+    input.maximo == null ? redondear(velocidadDiaria * coberturaDias, 3) : input.maximo;
+  const falta = Math.max(0, objetivo - (input.existencia ?? 0));
+  const motivoSinMaximo = input.maximo == null ? "Sin máximo: 7 días de venta" : null;
+  if (input.maximo == null && velocidadDiaria <= 0) {
     return { cajas: null, unidades: null, velocidadDiaria, ultimoCosto, motivo: "Sin máximo" };
   }
-  const falta = Math.max(0, input.maximo - (input.existencia ?? 0));
   if (input.unidadesPorCaja != null && input.unidadesPorCaja > 0) {
     const cajas = falta === 0 ? 0 : Math.ceil(falta / input.unidadesPorCaja - 1e-9);
     return {
@@ -893,7 +930,7 @@ export function sugerirCantidad(input: {
       unidades: redondear(cajas * input.unidadesPorCaja, 3),
       velocidadDiaria,
       ultimoCosto,
-      motivo: null,
+      motivo: motivoSinMaximo,
     };
   }
   return {
@@ -901,7 +938,7 @@ export function sugerirCantidad(input: {
     unidades: falta === 0 ? 0 : Math.ceil(falta - 1e-9),
     velocidadDiaria,
     ultimoCosto,
-    motivo: "Sin presentación de compra",
+    motivo: motivoSinMaximo ?? "Sin presentación de compra",
   };
 }
 
@@ -1055,13 +1092,13 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/proveedores/{id}",
     describe:
-      "Ficha del proveedor: datos, calendario (diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido lista de whatsapp/visita/llamada/portal, pedidoMinimo número sin unidad: monto o cajas, míralo con las notas, entregaFacturaConsolidada), contactos y empaques. Las notas van completas. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip.",
+      "Ficha del proveedor: datos, calendario (diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido lista de whatsapp/visita/llamada/portal, pedidoMinimoMonto en RD$, pedidoMinimoCajas, pedidoMinimo alias del monto, entregaFacturaConsolidada), contactos y empaques. Las notas van completas, máximo 8000; si pasan, 400. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip.",
   },
   {
     method: "PATCH",
     path: "/api/agent/proveedores/{id}",
     describe:
-      "Rodrigo edita solo los campos enviados: nombre, rnc, tieneCredito, diasCredito, formaPago, notas, diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido (uno o varios: whatsapp, visita, llamada o portal), pedidoMinimo (número sin unidad: monto o cajas) y entregaFacturaConsolidada. Queda el historial y se emite proveedor.actualizado.",
+      "Rodrigo edita solo los campos enviados: nombre, rnc, tieneCredito, diasCredito, formaPago, notas (máximo 8000; si pasan, 400), diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido (uno o varios: whatsapp, visita, llamada o portal), pedidoMinimoMonto (RD$), pedidoMinimoCajas y entregaFacturaConsolidada. pedidoMinimo sigue siendo alias del monto. Queda el historial y se emite proveedor.actualizado.",
   },
   {
     method: "GET",

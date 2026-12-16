@@ -921,6 +921,27 @@ export async function listarCambiosCompra(id: string): Promise<CompraCambioRegis
   }));
 }
 
+export async function deleteCompra(id: string, actor: string, motivo: string): Promise<Compra> {
+  if (!id) {
+    throw new Error("Falta la compra");
+  }
+  const current = await getCompraById(id);
+  if (!current) {
+    throw new Error("No encontramos esa compra");
+  }
+  const supabase = getSupabaseAdminClient();
+  const { error } = await supabase.from("compras").delete().eq("id", id);
+  if (error) {
+    throw error;
+  }
+  if (current.capturaPath) {
+    await removeCompraCaptura(current.capturaPath);
+  }
+  const compra = publicCompra(current);
+  await publishAgentEvent("compra.eliminada", { ...compra, actor, motivo });
+  return compra;
+}
+
 export async function markCompraPagada(id: string): Promise<Compra> {
   const { compra } = await updateCompra(id, { pagado: true });
   return compra;

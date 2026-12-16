@@ -15,7 +15,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase";
 const WEEKDAYS: DiaSemanaISO[] = [0, 1, 2, 3, 4, 5, 6];
 
 const NOTA =
-  "metaDelDia es la misma cifra que Hoy: reparte la meta del mes según el día de la semana, con el promedio ponderado de los tres meses anteriores. Si no hay historial, la reparte en partes iguales. ventaReal es la venta guardada de ese día y aparece en cuanto se guarda; es null si ese día todavía no tiene fila. metaAcumulada suma la meta de cada día desde el 1 hasta la fecha (hoy, si pides el mes). deficit es metaAcumulada menos las ventas hasta esa fecha: positivo si va por debajo. diferencia sigue siendo venta menos meta del día.";
+  "metaDelDia es la misma cifra que Hoy: reparte la meta del mes según pesosDia si están guardados, o el promedio ponderado de los tres meses anteriores. Un día en diasCerrados (feriado) lleva meta 0 y el resto se reparte entre los días abiertos. ventaReal es la venta guardada de ese día y aparece en cuanto se guarda; es null si ese día todavía no tiene fila. metaAcumulada suma la meta de cada día desde el 1 hasta la fecha (hoy, si pides el mes). deficit es metaAcumulada menos las ventas hasta esa fecha: positivo si va por debajo. diferencia sigue siendo venta menos meta del día.";
 
 export type AgentMetaDia = {
   fecha: string;
@@ -152,25 +152,59 @@ function ventaDelDia(ventas: VentaDiaria[], fecha: string): number | null {
   return rows.reduce((sum, venta) => sum + venta.ventaReal, 0);
 }
 
-async function metaMensualDelMes(mes: MesActivo): Promise<number | null> {
+type MetaGuardada = {
+  meta: number | null;
+  pesosDia: number[] | null;
+  diasCerrados: Set<string>;
+};
+
+const DIAS_NOMBRE = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"] as const;
+
+async function metaMensualDelMes(mes: MesActivo): Promise<MetaGuardada> {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("metas_mensuales")
-    .select("meta")
+    .select("meta, pesos_dia, dias_cerrados")
     .eq("mes", `${monthKey(mes)}-01`)
     .maybeSingle();
+  if (error && /pesos_dia|dias_cerrados|schema cache/i.test(error.message)) {
+    const plano = await supabase.from("metas_mensuales").select("meta").eq("mes", `${monthKey(mes)}-01`).maybeSingle();
+    if (plano.error) {
+      throw plano.error;
+    }
+    return { meta: plano.data ? toMoney((plano.data as { meta?: unknown }).meta) : null, pesosDia: null, diasCerrados: new Set() };
+  }
   if (error) {
     throw error;
   }
   if (!data) {
-    return null;
+    return { meta: null, pesosDia: null, diasCerrados: new Set() };
   }
-  return toMoney((data as { meta?: unknown }).meta);
+  const pesosRaw = data.pesos_dia && typeof data.pesos_dia === "object" ? (data.pesos_dia as Record<string, unknown>) : null;
+  const pesosDia = pesosRaw
+    ? DIAS_NOMBRE.map((dia) => {
+        const n = Number(pesosRaw[dia]);
+        return Number.isFinite(n) && n >= 0 ? n : 0;
+      })
+    : null;
+  const cerrados = Array.isArray(data.dias_cerrados)
+    ? (data.dias_cerrados as unknown[]).map((item) => String(item).slice(0, 10)).filter((item) => item.length === 10)
+    : [];
+  return {
+    meta: toMoney((data as { meta?: unknown }).meta),
+    pesosDia,
+    diasCerrados: new Set(cerrados),
+  };
 }
 
-async function metasPorSemana(mes: MesActivo, meta: number | null): Promise<number[] | null> {
+async function metasPorSemana(mes: MesActivo, guardada: MetaGuardada): Promise<number[] | null> {
+  const meta = guardada.meta;
   if (meta == null || !(mes.diasEnMes > 0)) {
     return null;
+  }
+  if (guardada.pesosDia) {
+    const suma = guardada.pesosDia.reduce((acc, n) => acc + n, 0);
+    return WEEKDAYS.map((dia) => (suma === 0 ? meta / mes.diasEnMes : (meta * (guardada.pesosDia![dia] / suma) * 7) / mes.diasEnMes));
   }
   const promedios = await getPromediosPonderadosPorDiaSemana(mes);
   const suma = sumaPromediosPonderados(promedios);
@@ -205,9 +239,25 @@ function conVenta(dias: AgentMetaDia[], fecha: string, ventaReal: number): Agent
   });
 }
 
+function redistribuirCerrados(dias: AgentMetaDia[], cerrados: Set<string>, meta: number | null): AgentMetaDia[] {
+  if (!cerrados.size || meta == null) {
+    return dias.map((dia) => (cerrados.has(dia.fecha) ? { ...dia, metaDelDia: 0, diferencia: dia.ventaReal == null ? null : dia.ventaReal } : dia));
+  }
+  const conCero = dias.map((dia) => (cerrados.has(dia.fecha) ? { ...dia, metaDelDia: 0 } : dia));
+  const abiertos = conCero.filter((dia) => !cerrados.has(dia.fecha));
+  const sumaAbiertos = abiertos.reduce((sum, dia) => sum + (dia.metaDelDia ?? 0), 0);
+  return conCero.map((dia) => {
+    if (cerrados.has(dia.fecha)) {
+      return { ...dia, metaDelDia: 0, diferencia: dia.ventaReal == null ? null : dia.ventaReal };
+    }
+    const metaDelDia = sumaAbiertos === 0 ? toMoney(meta / abiertos.length) : toMoney(((dia.metaDelDia ?? 0) / sumaAbiertos) * meta);
+    return { ...dia, metaDelDia, diferencia: dia.ventaReal == null ? null : dia.ventaReal - metaDelDia };
+  });
+}
+
 async function loadMes(mes: MesActivo): Promise<AgentMetaMes> {
-  const [meta, ventas] = await Promise.all([metaMensualDelMes(mes), getVentasDiariasMes(mes)]);
-  const metas = await metasPorSemana(mes, meta);
+  const [guardada, ventas] = await Promise.all([metaMensualDelMes(mes), getVentasDiariasMes(mes)]);
+  const metas = await metasPorSemana(mes, guardada);
   const dias: AgentMetaDia[] = [];
   let fecha = `${monthKey(mes)}-01`;
   const ultimo = `${monthKey(mes)}-${pad2(mes.diasEnMes)}`;
@@ -215,7 +265,7 @@ async function loadMes(mes: MesActivo): Promise<AgentMetaMes> {
     dias.push(agentMetaDia(fecha, metas, ventaDelDia(ventas, fecha)));
     fecha = addDaysToDayKey(fecha, 1);
   }
-  return cerrarMes(mes, meta, dias);
+  return cerrarMes(mes, guardada.meta, redistribuirCerrados(dias, guardada.diasCerrados, guardada.meta));
 }
 
 function cerrarMes(mes: MesActivo, meta: number | null, dias: AgentMetaDia[]): AgentMetaMes {

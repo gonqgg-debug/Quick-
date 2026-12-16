@@ -86,13 +86,18 @@ function mapVenta(row: VentaRow | null): VentaDiaria | null {
   };
 }
 
-export function parseVentaInput(body: { fecha?: unknown; monto?: unknown; ventaReal?: unknown; venta_real?: unknown }): { fecha: string; monto: number } {
+export function parseVentaInput(body: { fecha?: unknown; monto?: unknown; ventaReal?: unknown; venta_real?: unknown }): {
+  fecha: string;
+  monto: number;
+  anteriorAAyer: boolean;
+} {
   const fecha = typeof body.fecha === "string" ? body.fecha.trim() : "";
-  if (!isDayKey(fecha) || fecha > yesterdayDayKey()) {
+  const ayer = yesterdayDayKey();
+  if (!isDayKey(fecha) || fecha > ayer) {
     throw new Error("La fecha no es válida");
   }
   const monto = body.monto ?? body.ventaReal ?? body.venta_real;
-  return { fecha, monto: parseMontoInput(monto) };
+  return { fecha, monto: parseMontoInput(monto), anteriorAAyer: fecha < ayer };
 }
 
 export async function listVentasDiarias(limit = VENTAS_DEFAULT_LIMIT): Promise<VentaDiaria[]> {

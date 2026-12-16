@@ -1,4 +1,4 @@
-import { actualizarCostoRecepcion, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
+import { actualizarCostoRecepcion, actualizarFichaProducto, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
 import {
   deltaMovimiento,
   diferenciaConteo,
@@ -1004,4 +1004,127 @@ export async function aplicarVentasPos(tienda: string, sesionOdooId: number): Pr
     });
   }
   return { aplicadas, iguales, sinMatch };
+}
+
+export async function corregirMovimiento(id: string, body: Record<string, unknown>, actor: string) {
+  const movimientoId = id.trim();
+  if (!movimientoId) {
+    throw new FichaError("No encontramos ese movimiento", 404);
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("existencias_movimientos")
+    .select("id, producto_id, tipo, cantidad, cantidad_fijada, idempotencia, grupo, ref_tipo, ref_id, ocurrido_en, notas")
+    .eq("id", movimientoId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new FichaError("No encontramos ese movimiento", 404);
+  }
+  const productoId = String(data.producto_id);
+  const tipo = String(data.tipo) as TipoMovimiento;
+  const anular = body.anulado === true;
+  if (anular) {
+    const { error: updateError } = await supabase
+      .from("existencias_movimientos")
+      .update({ cantidad: 0, cantidad_fijada: null, notas: text(body.motivo) ?? `anulado por ${actor}` })
+      .eq("id", movimientoId);
+    if (updateError) {
+      throw updateError;
+    }
+    const existencia = await reajustarConteosPosteriores(productoId, null);
+    await registrarCambios("inventario", productoId, actor, { cantidad: num(data.cantidad), anulado: false }, { cantidad: 0, anulado: true });
+    return { id: movimientoId, anulado: true, existencia };
+  }
+  const cantidad = num(body.cantidad);
+  if (cantidad == null) {
+    throw new FichaError("Manda anulado true o cantidad");
+  }
+  const fijo = tipo === "ajuste" || tipo === "conteo";
+  return aplicarMovimiento({
+    productoId,
+    tipo,
+    delta: fijo ? 0 : cantidad,
+    fijada: fijo ? cantidad : null,
+    idempotencia: String(data.idempotencia ?? movimientoId),
+    grupo: text(data.grupo),
+    refTipo: String(data.ref_tipo ?? tipo),
+    refId: String(data.ref_id ?? movimientoId),
+    actor,
+    notas: text(body.notas) ?? text(data.notas),
+    ocurridoEn: text(data.ocurrido_en),
+  });
+}
+
+export async function reabrirConteoSesion(sesionId: string, actor: string) {
+  const supabase = getSupabaseAdminClient();
+  const { data: sesion, error } = await supabase.from("inventario_sesiones").select("id, estado").eq("id", sesionId).maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!sesion) {
+    throw new FichaError("No encontramos ese conteo", 404);
+  }
+  if (sesion.estado !== "cerrada") {
+    throw new FichaError("Ese conteo no está cerrado");
+  }
+  const movimientos = await supabase.from("existencias_movimientos").select("id, producto_id").eq("grupo", `conteo:${sesionId}`);
+  if (movimientos.error) {
+    throw movimientos.error;
+  }
+  const productos = new Set<string>();
+  for (const row of movimientos.data ?? []) {
+    productos.add(String(row.producto_id));
+    const { error: borrar } = await supabase.from("existencias_movimientos").delete().eq("id", row.id);
+    if (borrar) {
+      throw borrar;
+    }
+  }
+  for (const productoId of Array.from(productos)) {
+    await reajustarConteosPosteriores(productoId, null);
+  }
+  const { error: abrir } = await supabase
+    .from("inventario_sesiones")
+    .update({ estado: "abierta", cerrado_por: null, cerrado_en: null })
+    .eq("id", sesionId);
+  if (abrir) {
+    throw abrir;
+  }
+  await registrarCambios("inventario", sesionId, actor, { estado: "cerrada" }, { estado: "abierta" });
+  return { id: sesionId, estado: "abierta", revertidos: (movimientos.data ?? []).length };
+}
+
+export async function actualizarNivelesBloque(
+  items: unknown,
+  actor: string
+): Promise<Array<{ id: string; minimo: number | null; maximo: number | null }>> {
+  if (!Array.isArray(items) || !items.length) {
+    throw new FichaError("Manda items con productoId o codigoOdoo, minimo y maximo");
+  }
+  const resultados = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") {
+      throw new FichaError("Cada ítem tiene que ser un objeto");
+    }
+    const item = raw as Record<string, unknown>;
+    const clave = text(item.productoId) ?? text(item.codigoOdoo) ?? text(item.codigo);
+    if (!clave) {
+      throw new FichaError("Cada ítem necesita productoId o codigoOdoo");
+    }
+    const patch: Record<string, unknown> = {};
+    if ("minimo" in item) {
+      patch.minimo = item.minimo;
+    }
+    if ("maximo" in item) {
+      patch.maximo = item.maximo;
+    }
+    if (!Object.keys(patch).length) {
+      throw new FichaError("Cada ítem tiene que traer minimo o maximo");
+    }
+    const producto = await actualizarFichaProducto(clave, patch, actor);
+    resultados.push({ id: producto.id, minimo: producto.minimo ?? null, maximo: producto.maximo ?? null });
+  }
+  return resultados;
 }
