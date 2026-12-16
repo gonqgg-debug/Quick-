@@ -15,6 +15,7 @@ import {
   lineaEnPregunta,
   numeroLineaDePregunta,
   recortarHecho,
+  TEXTO_MAX,
 } from "../lib/hechos-shared";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -40,7 +41,10 @@ try {
 } catch (error) {
   faltan = error instanceof FichaError && error.message.startsWith("Manda ");
 }
-assert(faltan, "sin producto ni proveedor+texto se rechaza");
+assert(faltan, "sin producto ni proveedor se rechaza");
+
+const soloProveedor = leerConsultaContexto(params("proveedor=BEPENSA"));
+assert(soloProveedor.proveedor === "BEPENSA" && soloProveedor.texto == null && soloProveedor.producto == null, "acepta proveedor solo");
 
 const porNombre = leerConsultaContexto(params("proveedor=BEERS&texto=mahou"));
 assert(porNombre.proveedor === "BEERS" && porNombre.texto === "mahou", "acepta el nombre del proveedor");
@@ -66,7 +70,8 @@ assert(fraseConteo(12, -2).includes("diferencia -2"), "el conteo guarda la difer
 assert(fraseRecepcion(24).includes("24"), "la recepción guarda las unidades");
 assert(fraseFusion(["id-1", "id-2"]).includes("id-1") && fraseFusion(["id-1"]).includes("alias"), "la fusión nombra los ids y los alias de Odoo");
 assert(recortarHecho("a".repeat(20), 10).endsWith("…") && recortarHecho("a".repeat(20), 10).length === 10, "recorta con elipsis");
-assert(fraseAlias("x".repeat(800)).length <= 500, "las frases caben en la columna");
+assert(fraseAlias("x".repeat(4000)).length <= TEXTO_MAX && fraseAlias("x".repeat(4000)).includes("…"), "las frases caben y si recortan avisan con …");
+assert(recortarHecho("a".repeat(4000), TEXTO_MAX).endsWith("…") && recortarHecho("a".repeat(4000), TEXTO_MAX).length === TEXTO_MAX, "el recorte llega al límite con …");
 
 assert(HECHOS_TIPOS.join(",") === "alias,ligue,pregunta,conteo,recepcion,fusion", "los seis tipos de hecho");
 assert(
@@ -98,6 +103,12 @@ for (const endpoint of HECHOS_AGENT_ENDPOINTS) {
   assert(/preguntas abiertas de esa línea/i.test(endpoint.describe), `${endpoint.path} limita las preguntas a esa línea`);
   assert(/hechos ya decididos de ese producto/i.test(endpoint.describe), `${endpoint.path} no mezcla los hechos de todo el proveedor`);
   assert(/id o nombre/i.test(endpoint.describe), `${endpoint.path} acepta el proveedor por nombre`);
+  assert(/proveedor \(id o nombre\) solo/i.test(endpoint.describe), `${endpoint.path} permite consultar un proveedor solo`);
+  assert(/solo los hechos de esa línea/i.test(endpoint.describe), `${endpoint.path} filtra hechos si no hay alias`);
+  assert(/velocidadDiaria sale aunque no haya máximo/i.test(endpoint.describe), `${endpoint.path} no apaga la velocidad sin máximo`);
+  assert(/canalPedido como lista/i.test(endpoint.describe), `${endpoint.path} admite varios canales`);
+  assert(/pedidoMinimo sin unidad/i.test(endpoint.describe), `${endpoint.path} aclara pedidoMinimo`);
+  assert(/500 caracteres/i.test(endpoint.describe), `${endpoint.path} avisa el recorte de hechos`);
 }
 
 console.log("hechos ok");

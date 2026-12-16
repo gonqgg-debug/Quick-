@@ -22,6 +22,7 @@ import {
   type FacturaProductoCatalogo,
   type FacturaPropuestaOrigen,
 } from "@/lib/facturas-shared";
+import { esEsquemaPendiente } from "@/lib/fichas-shared";
 import type { Actor } from "@/lib/operacion-shared";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 
@@ -304,6 +305,38 @@ async function guardarAlias(proveedorId: string | null, norm: string, productoId
     ocurridoEn: ahora,
     idempotencia: `alias:${proveedorId}:${norm}:${productoId}`,
   });
+}
+
+export async function actorDeAliasConfirmado(
+  proveedorId: string | null,
+  descripcion: string | null,
+  productoId: string,
+  codigoSku: string | null = null
+): Promise<string | null> {
+  if (!proveedorId) {
+    return null;
+  }
+  const claves = clavesAlias(descripcion, codigoSku);
+  if (!claves.length) {
+    return null;
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("catalogo_alias")
+    .select("confirmado_por")
+    .eq("proveedor_id", proveedorId)
+    .eq("producto_id", productoId)
+    .in("descripcion_norm", claves)
+    .not("confirmado_por", "is", null)
+    .limit(1);
+  if (error) {
+    if (esEsquemaPendiente(error)) {
+      return null;
+    }
+    throw error;
+  }
+  const actor = data?.[0]?.confirmado_por;
+  return typeof actor === "string" && actor.trim() ? actor.trim() : null;
 }
 
 export async function aprenderVinculos(facturaId: string, vinculos: Vinculo[], actor: Actor): Promise<void> {

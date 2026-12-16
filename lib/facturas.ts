@@ -6,6 +6,7 @@ import { findProveedorParaFactura, getProveedorById } from "@/lib/admin-compras"
 import { getParametrosConfig } from "@/lib/admin-parametros";
 import {
   SIN_PROPUESTA,
+  actorDeAliasConfirmado,
   aprenderAlias,
   aprenderVinculos,
   candidatosCatalogo,
@@ -1849,6 +1850,22 @@ async function aplicarLigues(facturaId: string, ligues: LigueAplicado[], proveed
         productoId: ligue.productoId,
         por: ligue.por,
       });
+    } else {
+      const confirmado = await actorDeAliasConfirmado(proveedorId, ligue.descripcion, ligue.productoId, ligue.codigoSku);
+      if (confirmado) {
+        await registrarHecho({
+          sujetoTipo: "producto",
+          sujetoId: ligue.productoId,
+          tipo: "ligue",
+          texto: fraseLigue(ligue.numeroLinea, ligue.descripcion),
+          proveedorId,
+          fuenteTabla: "factura_lineas",
+          fuenteId: ligue.id,
+          actor: confirmado,
+          ocurridoEn: ahora,
+          idempotencia: `ligue:${ligue.id}`,
+        });
+      }
     }
   }
   if (humanas) {

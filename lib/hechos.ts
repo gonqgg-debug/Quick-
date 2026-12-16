@@ -92,7 +92,7 @@ export async function registrarHecho(entrada: HechoEntrada): Promise<void> {
   }
 }
 
-export async function listarHechos(filtro: { productoId?: string; proveedorId?: string; limite?: number }): Promise<Hecho[]> {
+export async function listarHechos(filtro: { productoId?: string; proveedorId?: string; soloSujetoProveedor?: boolean; limite?: number }): Promise<Hecho[]> {
   const limite = filtro.limite ?? HECHOS_LIMITE;
   try {
     const supabase = getSupabaseAdminClient();
@@ -103,6 +103,21 @@ export async function listarHechos(filtro: { productoId?: string; proveedorId?: 
         .select("id, sujeto_tipo, sujeto_id, tipo, texto, proveedor_id, fuente_tabla, fuente_id, actor, ocurrido_en, idempotencia")
         .eq("sujeto_tipo", "producto")
         .eq("sujeto_id", filtro.productoId)
+        .order("ocurrido_en", { ascending: false })
+        .limit(limite);
+      if (error) {
+        throw error;
+      }
+      for (const row of data ?? []) {
+        const hecho = mapHecho(row as Record<string, unknown>);
+        porId.set(hecho.id, hecho);
+      }
+    } else if (filtro.proveedorId && filtro.soloSujetoProveedor) {
+      const { data, error } = await supabase
+        .from("hechos")
+        .select("id, sujeto_tipo, sujeto_id, tipo, texto, proveedor_id, fuente_tabla, fuente_id, actor, ocurrido_en, idempotencia")
+        .eq("sujeto_tipo", "proveedor")
+        .eq("sujeto_id", filtro.proveedorId)
         .order("ocurrido_en", { ascending: false })
         .limit(limite);
       if (error) {

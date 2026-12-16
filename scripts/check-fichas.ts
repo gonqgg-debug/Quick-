@@ -17,6 +17,8 @@ import {
   interpretarLineaConocida,
   lineaRestaStock,
   parseCodigosBarras,
+  leerCanalesPedido,
+  parseCalendario,
   parseFichaProducto,
   puedeAprobarPedido,
   puedeEscribir,
@@ -87,6 +89,10 @@ const visible = contactoParaRol(
   "phillip"
 );
 assert(visible.telefono === "8095550000", "Phillip sí ve el teléfono en proveedores");
+assert(leerCanalesPedido("whatsapp, visita").join(",") === "whatsapp,visita", "varios canales en un texto");
+assert(leerCanalesPedido(["whatsapp", "visita", "whatsapp"]).join(",") === "whatsapp,visita", "la lista no duplica");
+const canales = parseCalendario({ canalPedido: ["whatsapp", "portal"] });
+assert(canales.canalPedido?.join(",") === "whatsapp,portal", "el PATCH guarda varios canales");
 
 const parcial = parseFichaProducto({ notas: "nevera", formaVenta: "unidad" });
 assert(parcial.patch.notas === "nevera" && parcial.patch.formaVenta === "unidad" && !("contenido" in parcial.patch) && !("precio" in parcial.patch), "el PATCH solo toca los campos enviados");

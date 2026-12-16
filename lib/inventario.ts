@@ -39,6 +39,7 @@ type MovimientoGuardado = {
   cantidad: number;
   cantidadFijada: number | null;
   tipo: string;
+  ocurridoEn: string | null;
 };
 
 async function existenciaDe(productoId: string): Promise<number | null> {
@@ -57,7 +58,7 @@ async function movimientoPorClave(idempotencia: string): Promise<MovimientoGuard
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("existencias_movimientos")
-    .select("id, cantidad, cantidad_fijada, tipo")
+    .select("id, cantidad, cantidad_fijada, tipo, ocurrido_en")
     .eq("idempotencia", idempotencia)
     .maybeSingle();
   if (error) {
@@ -71,6 +72,7 @@ async function movimientoPorClave(idempotencia: string): Promise<MovimientoGuard
     cantidad: num(data.cantidad) ?? 0,
     cantidadFijada: num(data.cantidad_fijada),
     tipo: String(data.tipo),
+    ocurridoEn: text(data.ocurrido_en),
   };
 }
 
@@ -119,9 +121,13 @@ export async function aplicarMovimiento(input: {
   const previo = await movimientoPorClave(input.idempotencia);
   const actual = await existenciaDe(input.productoId);
   const fija = input.tipo === "ajuste";
+  const mismoCuando =
+    !input.ocurridoEn ||
+    !previo?.ocurridoEn ||
+    Math.abs(Date.parse(previo.ocurridoEn) - Date.parse(input.ocurridoEn)) < 2000;
   if (previo) {
     const igual = fija ? previo.cantidadFijada === input.fijada : Math.abs(previo.cantidad - input.delta) < 0.0005;
-    if (igual) {
+    if (igual && mismoCuando) {
       if (actual == null) {
         const suma = existenciaDeMovimientos((await cantidadesDe(input.productoId)).map((item) => item.cantidad));
         await escribirExistencia(input.productoId, suma, false);
@@ -165,7 +171,8 @@ export async function aplicarMovimiento(input: {
   await escribirExistencia(input.productoId, existencia, input.tipo === "conteo");
   let existenciaFinal = existencia;
   if (input.tipo !== "conteo") {
-    existenciaFinal = await reajustarConteosPosteriores(input.productoId, input.ocurridoEn ?? new Date().toISOString());
+    const desde = previo && !mismoCuando ? null : input.ocurridoEn ?? new Date().toISOString();
+    existenciaFinal = await reajustarConteosPosteriores(input.productoId, desde);
   }
   if (fija || input.tipo === "conteo" || input.tipo === "merma" || input.tipo === "consumo_interno" || input.tipo === "devolucion") {
     await registrarCambios("inventario", input.productoId, input.actor, { existencia: actual, tipo: previo?.tipo ?? null }, { existencia: existenciaFinal, tipo: input.tipo, delta: cantidad });
@@ -174,7 +181,7 @@ export async function aplicarMovimiento(input: {
 }
 
 /** Una venta o recepción anterior a un conteo cambia el teórico de ese conteo. El ajuste se recalcula para que las ventas posteriores sigan restando encima. */
-async function reajustarConteosPosteriores(productoId: string, desdeIso: string): Promise<number> {
+async function reajustarConteosPosteriores(productoId: string, desdeIso: string | null): Promise<number> {
   const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("existencias_movimientos")
@@ -184,11 +191,11 @@ async function reajustarConteosPosteriores(productoId: string, desdeIso: string)
   if (error) {
     throw error;
   }
-  const desde = Date.parse(desdeIso);
+  const desde = desdeIso ? Date.parse(desdeIso) : Number.NEGATIVE_INFINITY;
   for (const row of data ?? []) {
     const cuando = String(row.ocurrido_en ?? row.creado_en ?? "");
     const momento = Date.parse(cuando);
-    if (Number.isNaN(momento) || (!Number.isNaN(desde) && momento < desde)) {
+    if (Number.isNaN(momento) || momento < desde) {
       continue;
     }
     const fijada = num(row.cantidad_fijada);
@@ -748,6 +755,7 @@ export async function aplicarRecepcionFactura(input: {
     unidadesTotales: number | null;
     unidadesPorPresentacion: number | null;
     costoUnitario: number | null;
+    recepcionEn?: string | null;
   }>;
 }): Promise<void> {
   try {
@@ -781,7 +789,7 @@ export async function aplicarRecepcionFactura(input: {
         refId: input.facturaId,
         actor: input.actor,
         notas: linea.recepcion,
-        ocurridoEn: input.cuando,
+        ocurridoEn: linea.recepcionEn ?? input.cuando,
       });
       await registrarHecho({
         sujetoTipo: "producto",
@@ -792,7 +800,7 @@ export async function aplicarRecepcionFactura(input: {
         fuenteTabla: "factura_lineas",
         fuenteId: linea.id,
         actor: input.actor,
-        ocurridoEn: input.cuando,
+        ocurridoEn: linea.recepcionEn ?? input.cuando,
         idempotencia: `recepcion:${linea.id}`,
       });
       if (input.proveedorId && decision.unidades > 0 && linea.recepcion !== "regalo") {
@@ -840,7 +848,7 @@ export async function aplicarRecepcionFactura(input: {
 
 export async function sincronizarStockFactura(facturaId: string, actor: string): Promise<void> {
   const supabase = getSupabaseAdminClient();
-  const header = await supabase.from("facturas").select("id, proveedor_id, fecha_emision").eq("id", facturaId).maybeSingle();
+  const header = await supabase.from("facturas").select("id, proveedor_id").eq("id", facturaId).maybeSingle();
   if (header.error) {
     throw header.error;
   }
@@ -849,12 +857,12 @@ export async function sincronizarStockFactura(facturaId: string, actor: string):
   }
   const lineas = await supabase
     .from("factura_lineas")
-    .select("id, producto_id, recepcion, cantidad_recibida, cantidad_comprada, unidades_totales, unidades_por_presentacion, costo_unitario")
+    .select("id, producto_id, recepcion, recepcion_en, cantidad_recibida, cantidad_comprada, unidades_totales, unidades_por_presentacion, costo_unitario")
     .eq("factura_id", facturaId);
   if (lineas.error) {
     throw lineas.error;
   }
-  const cuando = text(header.data.fecha_emision) ? `${String(header.data.fecha_emision).slice(0, 10)}T12:00:00.000-04:00` : new Date().toISOString();
+  const cuando = new Date().toISOString();
   await aplicarRecepcionFactura({
     facturaId,
     proveedorId: text(header.data.proveedor_id),
@@ -869,6 +877,7 @@ export async function sincronizarStockFactura(facturaId: string, actor: string):
       unidadesTotales: num(linea.unidades_totales),
       unidadesPorPresentacion: num(linea.unidades_por_presentacion),
       costoUnitario: num(linea.costo_unitario),
+      recepcionEn: text(linea.recepcion_en),
     })),
   });
 }

@@ -86,13 +86,34 @@ export async function pedidoSugerido(proveedorId: string, fecha: string): Promis
   });
 }
 
-async function ventas28(productoIds: string[], fecha: string): Promise<Map<string, number>> {
+function sumarVentas(filas: Array<{ product_id?: unknown; cantidad?: unknown; unidades?: unknown; es_devolucion?: unknown }>, totales: Map<string, number>, campo: "cantidad" | "unidades") {
+  for (const row of filas) {
+    if (row.es_devolucion === true || !row.product_id) {
+      continue;
+    }
+    const id = String(row.product_id);
+    totales.set(id, (totales.get(id) ?? 0) + Math.abs(num(campo === "unidades" ? row.unidades : row.cantidad) ?? 0));
+  }
+}
+
+/** Unidades vendidas en 28 días hasta `fecha`. Usa el resumen diario; si falta, las líneas del POS. */
+export async function ventas28(productoIds: string[], fecha: string): Promise<Map<string, number>> {
   const totales = new Map<string, number>();
   if (!productoIds.length) {
     return totales;
   }
   const supabase = getSupabaseAdminClient();
   const desde = restarDias(fecha, 27);
+  const resumen = await supabase
+    .from("resumen_producto_dia")
+    .select("product_id, unidades")
+    .in("product_id", productoIds)
+    .gte("fecha", desde)
+    .lte("fecha", fecha);
+  if (!resumen.error) {
+    sumarVentas(resumen.data ?? [], totales, "unidades");
+    return totales;
+  }
   const { data, error } = await supabase
     .from("pos_orden_lineas")
     .select("product_id, cantidad, es_devolucion, match_estado, pos_ordenes!inner(fecha_operativa)")
@@ -103,13 +124,7 @@ async function ventas28(productoIds: string[], fecha: string): Promise<Map<strin
   if (error) {
     return totales;
   }
-  for (const row of data ?? []) {
-    if (row.es_devolucion === true || !row.product_id) {
-      continue;
-    }
-    const id = String(row.product_id);
-    totales.set(id, (totales.get(id) ?? 0) + Math.abs(num(row.cantidad) ?? 0));
-  }
+  sumarVentas(data ?? [], totales, "cantidad");
   return totales;
 }
 

@@ -538,10 +538,33 @@ export type CalendarioProveedor = {
   diasEntrega: DiaSemana[];
   leadTimeDias: number | null;
   frecuenciaDias: number | null;
-  canalPedido: CanalPedido | null;
+  canalPedido: CanalPedido[];
   pedidoMinimo: number | null;
   entregaFacturaConsolidada: boolean;
 };
+
+/** Acepta un canal, una lista o un texto separado por coma. */
+export function leerCanalesPedido(value: unknown): CanalPedido[] {
+  const bruto = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(/[,;|/]+/)
+      : [];
+  const vistos = new Set<CanalPedido>();
+  const canales: CanalPedido[] = [];
+  for (const item of bruto) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    const canal = sinAcento(item) as CanalPedido;
+    if (!CANALES_PEDIDO.includes(canal) || vistos.has(canal)) {
+      continue;
+    }
+    vistos.add(canal);
+    canales.push(canal);
+  }
+  return canales;
+}
 
 export function parseCalendario(body: Record<string, unknown>): Partial<CalendarioProveedor> {
   const calendario: Partial<CalendarioProveedor> = {};
@@ -575,13 +598,13 @@ export function parseCalendario(body: Record<string, unknown>): Partial<Calendar
   }
   if ("canalPedido" in body) {
     if (body.canalPedido == null || body.canalPedido === "") {
-      calendario.canalPedido = null;
+      calendario.canalPedido = [];
     } else {
-      const canal = typeof body.canalPedido === "string" ? (sinAcento(body.canalPedido) as CanalPedido) : null;
-      if (!canal || !CANALES_PEDIDO.includes(canal)) {
-        throw new FichaError("El canal de pedido tiene que ser whatsapp, visita, llamada o portal");
+      const canales = leerCanalesPedido(body.canalPedido);
+      if (!canales.length) {
+        throw new FichaError("El canal de pedido tiene que ser whatsapp, visita, llamada o portal; puedes mandar varios");
       }
-      calendario.canalPedido = canal;
+      calendario.canalPedido = canales;
     }
   }
   if ("pedidoMinimo" in body) {
@@ -1032,13 +1055,13 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/proveedores/{id}",
     describe:
-      "Ficha del proveedor: datos, calendario (diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido, pedidoMinimo, entregaFacturaConsolidada), contactos y empaques. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip.",
+      "Ficha del proveedor: datos, calendario (diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido lista de whatsapp/visita/llamada/portal, pedidoMinimo número sin unidad: monto o cajas, míralo con las notas, entregaFacturaConsolidada), contactos y empaques. Las notas van completas. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip.",
   },
   {
     method: "PATCH",
     path: "/api/agent/proveedores/{id}",
     describe:
-      "Rodrigo edita solo los campos enviados: nombre, rnc, tieneCredito, diasCredito, formaPago, notas, diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido (whatsapp, visita, llamada o portal), pedidoMinimo y entregaFacturaConsolidada. Queda el historial y se emite proveedor.actualizado.",
+      "Rodrigo edita solo los campos enviados: nombre, rnc, tieneCredito, diasCredito, formaPago, notas, diasPedido, diasEntrega, leadTimeDias, frecuenciaDias, canalPedido (uno o varios: whatsapp, visita, llamada o portal), pedidoMinimo (número sin unidad: monto o cajas) y entregaFacturaConsolidada. Queda el historial y se emite proveedor.actualizado.",
   },
   {
     method: "GET",

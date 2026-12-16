@@ -16,6 +16,7 @@ import {
   parseFichaProducto,
   parsePresentacionExtra,
   validarNiveles,
+  leerCanalesPedido,
   type CalendarioProveedor,
   type CodigoBarrasInput,
   type ContactoPublico,
@@ -23,7 +24,6 @@ import {
   type FichaProductoPatch,
   type FuenteNivel,
   type RolContacto,
-  type CanalPedido,
 } from "@/lib/fichas-shared";
 import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
@@ -857,16 +857,29 @@ export async function anexarAliasRelacion(proveedorId: string, productoId: strin
 export async function productosDeAlias(proveedorId: string, descripcionNorm: string): Promise<string[]> {
   try {
     const supabase = getSupabaseAdminClient();
-    const { data, error } = await supabase
-      .from("producto_proveedor")
-      .select("producto_id")
-      .eq("proveedor_id", proveedorId)
-      .eq("activo", true)
-      .contains("descripciones_factura", [descripcionNorm]);
-    if (error) {
-      throw error;
+    const [relacion, alias] = await Promise.all([
+      supabase
+        .from("producto_proveedor")
+        .select("producto_id")
+        .eq("proveedor_id", proveedorId)
+        .eq("activo", true)
+        .contains("descripciones_factura", [descripcionNorm]),
+      supabase.from("catalogo_alias").select("producto_id").eq("proveedor_id", proveedorId).eq("descripcion_norm", descripcionNorm),
+    ]);
+    if (relacion.error) {
+      throw relacion.error;
     }
-    return (data ?? []).map((row) => String(row.producto_id));
+    if (alias.error && !esEsquemaPendiente(alias.error)) {
+      throw alias.error;
+    }
+    const ids = new Set<string>();
+    for (const row of [...(relacion.data ?? []), ...(alias.data ?? [])]) {
+      const id = String(row.producto_id ?? "");
+      if (id) {
+        ids.add(id);
+      }
+    }
+    return Array.from(ids);
   } catch (error) {
     if (esEsquemaPendiente(error)) {
       return [];
@@ -1027,7 +1040,7 @@ const CALENDARIO_VACIO: CalendarioProveedor = {
   diasEntrega: [],
   leadTimeDias: null,
   frecuenciaDias: null,
-  canalPedido: null,
+  canalPedido: [],
   pedidoMinimo: null,
   entregaFacturaConsolidada: false,
 };
@@ -1042,7 +1055,7 @@ function mapCalendario(row: Record<string, unknown> | null): CalendarioProveedor
     diasEntrega: dias(row.dias_entrega),
     leadTimeDias: num(row.lead_time_dias),
     frecuenciaDias: num(row.frecuencia_dias),
-    canalPedido: text(row.canal_pedido) as CanalPedido | null,
+    canalPedido: leerCanalesPedido(row.canal_pedido),
     pedidoMinimo: num(row.pedido_minimo),
     entregaFacturaConsolidada: row.entrega_factura_consolidada === true,
   };
@@ -1060,21 +1073,28 @@ async function exigirProveedor(id: string): Promise<Proveedor> {
   return proveedor;
 }
 
-export async function leerProveedorFicha(id: string, rol: string) {
+export async function fichaProveedorPublica(id: string, rol: string) {
   const proveedor = await exigirProveedor(id);
   const supabase = getSupabaseAdminClient();
-  const calendarioRow = await supabase
-    .from("proveedores")
-    .select("dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, entrega_factura_consolidada")
-    .eq("id", id)
-    .maybeSingle();
+  const [calendarioRow, contactos] = await Promise.all([
+    supabase
+      .from("proveedores")
+      .select("dias_pedido, dias_entrega, lead_time_dias, frecuencia_dias, canal_pedido, pedido_minimo, entrega_factura_consolidada")
+      .eq("id", id)
+      .maybeSingle(),
+    listarContactos(id, rol),
+  ]);
   const calendario = calendarioRow.error && esEsquemaPendiente(calendarioRow.error) ? CALENDARIO_VACIO : mapCalendario((calendarioRow.data ?? null) as Record<string, unknown> | null);
   if (calendarioRow.error && !esEsquemaPendiente(calendarioRow.error)) {
     throw calendarioRow.error;
   }
-  const contactos = await listarContactos(id, rol);
+  return { ...proveedor, calendario, contactos };
+}
+
+export async function leerProveedorFicha(id: string, rol: string) {
+  const ficha = await fichaProveedorPublica(id, rol);
   const cambios = await cambiosDe("proveedor", id);
-  return { ...proveedor, calendario, contactos, cambios };
+  return { ...ficha, cambios };
 }
 
 export async function actualizarProveedorFicha(id: string, body: Record<string, unknown>, actor: string) {
@@ -1142,7 +1162,7 @@ export async function actualizarProveedorFicha(id: string, body: Record<string, 
       payload.frecuencia_dias = calendario.frecuenciaDias;
     }
     if ("canalPedido" in calendario) {
-      payload.canal_pedido = calendario.canalPedido;
+      payload.canal_pedido = calendario.canalPedido?.length ? calendario.canalPedido.join(",") : null;
     }
     if ("pedidoMinimo" in calendario) {
       payload.pedido_minimo = calendario.pedidoMinimo;

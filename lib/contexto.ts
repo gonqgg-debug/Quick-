@@ -1,6 +1,6 @@
 import { isUuid, normalizarDescripcion } from "@/lib/facturas-shared";
-import { listarRelaciones, productosDeAlias, unidadesPresentacionCompra } from "@/lib/fichas";
-import { esEsquemaPendiente, FichaError, restarDias, sugerirCantidad, unidadesDePedido } from "@/lib/fichas-shared";
+import { fichaProveedorPublica, listarRelaciones, productosDeAlias, unidadesPresentacionCompra } from "@/lib/fichas";
+import { esEsquemaPendiente, FichaError, sugerirCantidad, unidadesDePedido } from "@/lib/fichas-shared";
 import { listarFotosInternas } from "@/lib/fotos-internas";
 import {
   AmbiguoError,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/hechos-shared";
 import { listarHechos } from "@/lib/hechos";
 import { todayDayKey } from "@/lib/local-day";
+import { ventas28 } from "@/lib/pedidos-compra";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 
 function text(value: unknown): string | null {
@@ -404,28 +405,10 @@ async function preguntasDeProveedor(proveedorId: string, textoLinea: string): Pr
   }
 }
 
-async function ventas28(productoId: string, fecha: string): Promise<number> {
+async function unidadesVendidas28(productoId: string): Promise<number> {
   try {
-    const supabase = getSupabaseAdminClient();
-    const desde = restarDias(fecha, 27);
-    const { data, error } = await supabase
-      .from("pos_orden_lineas")
-      .select("cantidad, es_devolucion, match_estado, pos_ordenes!inner(fecha_operativa)")
-      .eq("product_id", productoId)
-      .eq("match_estado", "match")
-      .gte("pos_ordenes.fecha_operativa", desde)
-      .lte("pos_ordenes.fecha_operativa", fecha);
-    if (error) {
-      return 0;
-    }
-    let total = 0;
-    for (const row of data ?? []) {
-      if (row.es_devolucion === true) {
-        continue;
-      }
-      total += Math.abs(num(row.cantidad) ?? 0);
-    }
-    return total;
+    const totales = await ventas28([productoId], todayDayKey());
+    return totales.get(productoId) ?? 0;
   } catch {
     return 0;
   }
@@ -439,7 +422,7 @@ async function sugeridoDe(
   const [relacion, presentacion, vendidas] = await Promise.all([
     listarRelaciones({ productoId, proveedorId }),
     unidadesPresentacionCompra(productoId, proveedorId),
-    ficha.maximo == null ? Promise.resolve(0) : ventas28(productoId, todayDayKey()),
+    unidadesVendidas28(productoId),
   ]);
   const vinculo = relacion[0];
   const sugerido = sugerirCantidad({
@@ -552,21 +535,87 @@ async function contextoDeProducto(productoId: string, proveedorId: string | null
   };
 }
 
-async function contextoSinProducto(proveedorId: string, textoLinea: string) {
-  const [preguntas, hechos] = await Promise.all([
-    preguntasDeProveedor(proveedorId, textoLinea),
-    listarHechos({ proveedorId }),
-  ]);
+async function idsLineasDeTexto(proveedorId: string, textoLinea: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  try {
+    const supabase = getSupabaseAdminClient();
+    const { data, error } = await supabase
+      .from("factura_lineas")
+      .select("id, descripcion_original, producto_normalizado, facturas!inner(proveedor_id)")
+      .eq("facturas.proveedor_id", proveedorId)
+      .limit(2000);
+    if (error) {
+      throw error;
+    }
+    for (const row of data ?? []) {
+      if (
+        coincideTextoLinea(textoLinea, text(row.descripcion_original)) ||
+        coincideTextoLinea(textoLinea, text(row.producto_normalizado))
+      ) {
+        ids.add(String(row.id));
+      }
+    }
+  } catch (error) {
+    if (!esEsquemaPendiente(error)) {
+      throw error;
+    }
+  }
+  return ids;
+}
+
+async function hechosDeLinea(proveedorId: string, textoLinea: string) {
+  const [hechos, lineas] = await Promise.all([listarHechos({ proveedorId }), idsLineasDeTexto(proveedorId, textoLinea)]);
+  return hechos.filter((hecho) => (hecho.fuenteId != null && lineas.has(hecho.fuenteId)) || coincideTextoLinea(textoLinea, hecho.texto));
+}
+
+async function bloqueProveedor(proveedorId: string | null) {
+  if (!proveedorId) {
+    return null;
+  }
+  const ficha = await fichaProveedorPublica(proveedorId, "lectura");
   return {
-    producto: null,
-    existencia: null,
-    ultimoConteo: null,
-    movimientos: { fuente: "existencias_movimientos" as const, items: [] },
-    proveedores: { fuente: "producto_proveedor" as const, items: [] },
-    fotosInternas: { fuente: "producto_fotos_internas" as const, items: [] },
+    fuente: "proveedores" as const,
+    id: ficha.id,
+    nombre: ficha.nombre,
+    notas: ficha.notas,
+    tieneCredito: ficha.tieneCredito,
+    diasCredito: ficha.diasCredito,
+    formaPago: ficha.formaPago,
+    calendario: ficha.calendario,
+    contactos: ficha.contactos.map((contacto) => ({
+      nombre: contacto.nombre,
+      rol: contacto.rol,
+      principal: contacto.principal,
+      lineasMarcas: contacto.lineasMarcas,
+    })),
+  };
+}
+
+const VACIO_SIN_PRODUCTO = {
+  producto: null,
+  existencia: null,
+  ultimoConteo: null,
+  movimientos: { fuente: "existencias_movimientos" as const, items: [] as [] },
+  proveedores: { fuente: "producto_proveedor" as const, items: [] as [] },
+  fotosInternas: { fuente: "producto_fotos_internas" as const, items: [] as [] },
+  sugerido: null,
+};
+
+async function contextoSinProducto(proveedorId: string, textoLinea: string) {
+  const [preguntas, hechos] = await Promise.all([preguntasDeProveedor(proveedorId, textoLinea), hechosDeLinea(proveedorId, textoLinea)]);
+  return {
+    ...VACIO_SIN_PRODUCTO,
     preguntasAbiertas: { fuente: "factura_preguntas" as const, items: preguntas },
     hechos: { fuente: "hechos" as const, items: hechos },
-    sugerido: null,
+  };
+}
+
+async function contextoDeProveedor(proveedorId: string) {
+  const hechos = await listarHechos({ proveedorId, soloSujetoProveedor: true });
+  return {
+    ...VACIO_SIN_PRODUCTO,
+    preguntasAbiertas: { fuente: "factura_preguntas" as const, items: [] },
+    hechos: { fuente: "hechos" as const, items: hechos },
   };
 }
 
@@ -582,12 +631,15 @@ export async function leerContexto(consulta: ConsultaContexto) {
     ? await contextoDeProducto(productoId, proveedorId)
     : proveedorId && consulta.texto
       ? await contextoSinProducto(proveedorId, consulta.texto)
-      : null;
+      : proveedorId
+        ? await contextoDeProveedor(proveedorId)
+        : null;
   if (!cuerpo) {
-    throw new FichaError("Manda producto, o proveedor y el texto de la línea");
+    throw new FichaError("Manda producto o proveedor");
   }
   return {
     entrada: { ...consulta, proveedor: proveedorId },
+    proveedor: await bloqueProveedor(proveedorId),
     ...cuerpo,
   };
 }
