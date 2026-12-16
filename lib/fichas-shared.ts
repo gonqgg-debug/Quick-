@@ -721,25 +721,85 @@ export function existenciaDeMovimientos(cantidades: readonly number[]): number {
   );
 }
 
+/** Instantes de Postgres (`2026-12-11 17:03:28+00`) y de ISO. */
+export function parseInstante(value: string): number {
+  const recortado = value.trim();
+  if (!recortado) {
+    return Number.NaN;
+  }
+  const conT = recortado.includes("T") ? recortado : recortado.replace(" ", "T");
+  const conZona = /[+-]\d{2}$/.test(conT) ? `${conT}:00` : conT;
+  return Date.parse(conZona);
+}
+
+export type MovimientoLibro = {
+  id: string;
+  tipo?: string;
+  cantidad: number;
+  cantidadFijada?: number | null;
+  ocurridoEn: string;
+};
+
 /** Stock teórico hasta una hora: suma los movimientos ocurridos en ese momento o antes. */
 export function teoricaAlMomento(
   movimientos: readonly { cantidad: number; ocurridoEn: string; id?: string }[],
   hasta: string,
   excluirId?: string
 ): number {
-  const limite = Date.parse(hasta);
+  const limite = parseInstante(hasta);
   let suma = 0;
   for (const movimiento of movimientos) {
     if (excluirId && movimiento.id === excluirId) {
       continue;
     }
-    const cuando = Date.parse(movimiento.ocurridoEn);
+    const cuando = parseInstante(movimiento.ocurridoEn);
     const entra = !Number.isNaN(limite) && !Number.isNaN(cuando) ? cuando <= limite : movimiento.ocurridoEn <= hasta;
     if (entra) {
       suma += movimiento.cantidad;
     }
   }
   return redondear(suma, 3);
+}
+
+/** Delta del conteo para que la suma del libro coincida con lo contado más lo que vino después. */
+export function deltaConteoParaFijada(
+  movimientos: readonly { cantidad: number; ocurridoEn: string; id?: string }[],
+  conteo: { id: string; ocurridoEn: string; fijada: number }
+): number {
+  return redondear(conteo.fijada - teoricaAlMomento(movimientos, conteo.ocurridoEn, conteo.id), 3);
+}
+
+/** Último conteo (cantidad fijada) más los movimientos posteriores. Es el stock real si el conteo es un ancla. */
+export function existenciaDesdeUltimoConteo(movimientos: readonly MovimientoLibro[]): number {
+  const conteos = movimientos.filter((item) => item.tipo === "conteo" && item.cantidadFijada != null);
+  if (!conteos.length) {
+    return existenciaDeMovimientos(movimientos.map((item) => item.cantidad));
+  }
+  const ultimo = conteos.reduce((mejor, item) => {
+    const a = parseInstante(mejor.ocurridoEn);
+    const b = parseInstante(item.ocurridoEn);
+    if (Number.isNaN(a) || Number.isNaN(b)) {
+      return item.ocurridoEn >= mejor.ocurridoEn ? item : mejor;
+    }
+    return b >= a ? item : mejor;
+  });
+  const limite = parseInstante(ultimo.ocurridoEn);
+  const posteriores = movimientos.filter((item) => {
+    if (item.id === ultimo.id) {
+      return false;
+    }
+    const cuando = parseInstante(item.ocurridoEn);
+    return Number.isNaN(limite) || Number.isNaN(cuando) ? item.ocurridoEn > ultimo.ocurridoEn : cuando > limite;
+  });
+  return redondear((ultimo.cantidadFijada ?? 0) + existenciaDeMovimientos(posteriores.map((item) => item.cantidad)), 3);
+}
+
+/**
+ * La ficha sigue al libro. Si el movimiento ya está escrito, un valor viejo de la ficha no se reutiliza
+ * (si se reenvía la misma recepción/venta y la ficha no se actualizó, hay que leer la suma).
+ */
+export function existenciaFichaTrasEscritura(ficha: number | null, suma: number, movimientoYaEnLibro: boolean): number {
+  return movimientoYaEnLibro ? suma : (ficha ?? suma);
 }
 
 export type RecepcionStock = {
@@ -1152,9 +1212,9 @@ export const FICHAS_AGENT_ENDPOINTS = [
   },
   {
     method: "GET",
-    path: "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true",
+    path: "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true&cursor=&limit=",
     describe:
-      "Existencia actual en unidades de venta, que es la suma de los movimientos. Trae la fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin movimientos, la existencia es null.",
+      "Existencia actual en unidades de venta, que es la suma de los movimientos. Trae la fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin movimientos, la existencia es null. cursor es el último id de la página anterior; limit (default 200, máximo 500). nextCursor sigue hasta null; no se corta en 200.",
   },
   {
     method: "GET",

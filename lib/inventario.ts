@@ -1,11 +1,14 @@
 import { actualizarCostoRecepcion, actualizarFichaProducto, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
 import {
+  deltaConteoParaFijada,
   deltaMovimiento,
   diferenciaConteo,
   esEsquemaPendiente,
   existenciaDeMovimientos,
+  existenciaFichaTrasEscritura,
   FichaError,
   lineaRestaStock,
+  parseInstante,
   redondear,
   teoricaAlMomento,
   unidadesContadas,
@@ -88,17 +91,43 @@ async function escribirExistencia(productoId: string, existencia: number | null,
   }
 }
 
+const PAGINA_MOVIMIENTOS = 1000;
+const EXISTENCIAS_PAGE_DEFAULT = 200;
+const EXISTENCIAS_PAGE_MAX = 500;
+
+async function paginar<T>(leer: (from: number, to: number) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGINA_MOVIMIENTOS) {
+    const page = await leer(from, from + PAGINA_MOVIMIENTOS - 1);
+    out.push(...page);
+    if (page.length < PAGINA_MOVIMIENTOS) {
+      return out;
+    }
+  }
+}
+
 async function cantidadesDe(productoId: string): Promise<Array<{ cantidad: number; ocurridoEn: string; id: string }>> {
   const supabase = getSupabaseAdminClient();
-  const { data, error } = await supabase.from("existencias_movimientos").select("id, cantidad, ocurrido_en, creado_en, idempotencia").eq("producto_id", productoId);
-  if (error) {
-    throw error;
-  }
-  return (data ?? []).map((row) => ({
+  const data = await paginar(async (from, to) => {
+    const { data: rows, error } = await supabase
+      .from("existencias_movimientos")
+      .select("id, cantidad, ocurrido_en, creado_en, idempotencia")
+      .eq("producto_id", productoId)
+      .range(from, to);
+    if (error) {
+      throw error;
+    }
+    return rows ?? [];
+  });
+  return data.map((row) => ({
     id: String(row.idempotencia ?? row.id),
     cantidad: num(row.cantidad) ?? 0,
     ocurridoEn: String(row.ocurrido_en ?? row.creado_en ?? ""),
   }));
+}
+
+async function sumaEscrita(productoId: string): Promise<number> {
+  return existenciaDeMovimientos((await cantidadesDe(productoId)).map((item) => item.cantidad));
 }
 
 /**
@@ -124,16 +153,17 @@ export async function aplicarMovimiento(input: {
   const mismoCuando =
     !input.ocurridoEn ||
     !previo?.ocurridoEn ||
-    Math.abs(Date.parse(previo.ocurridoEn) - Date.parse(input.ocurridoEn)) < 2000;
+    Math.abs(parseInstante(previo.ocurridoEn) - parseInstante(input.ocurridoEn)) < 2000;
   if (previo) {
     const igual = fija ? previo.cantidadFijada === input.fijada : Math.abs(previo.cantidad - input.delta) < 0.0005;
     if (igual && mismoCuando) {
-      if (actual == null) {
-        const suma = existenciaDeMovimientos((await cantidadesDe(input.productoId)).map((item) => item.cantidad));
-        await escribirExistencia(input.productoId, suma, false);
-        return { estado: "igual", existencia: suma };
+      const suma = await sumaEscrita(input.productoId);
+      const alineada = existenciaFichaTrasEscritura(actual, suma, true);
+      if (actual == null || Math.abs((actual ?? 0) - alineada) > 0.0005) {
+        await escribirExistencia(input.productoId, alineada, false);
       }
-      return { estado: "igual", existencia: actual };
+      const existencia = input.tipo === "conteo" ? alineada : await reajustarConteosPosteriores(input.productoId, input.ocurridoEn ?? previo.ocurridoEn);
+      return { estado: "igual", existencia };
     }
   }
   const otros = (await cantidadesDe(input.productoId)).filter((item) => item.id !== input.idempotencia);
@@ -163,7 +193,11 @@ export async function aplicarMovimiento(input: {
     const { error } = await supabase.from("existencias_movimientos").insert(row);
     if (error) {
       if (error.code === "23505") {
-        return { estado: "igual", existencia: actual };
+        const suma = await sumaEscrita(input.productoId);
+        const alineada = existenciaFichaTrasEscritura(actual, suma, true);
+        await escribirExistencia(input.productoId, alineada, false);
+        const existenciaFinal = input.tipo === "conteo" ? alineada : await reajustarConteosPosteriores(input.productoId, input.ocurridoEn ?? null);
+        return { estado: "igual", existencia: existenciaFinal };
       }
       throw error;
     }
@@ -191,10 +225,10 @@ async function reajustarConteosPosteriores(productoId: string, desdeIso: string 
   if (error) {
     throw error;
   }
-  const desde = desdeIso ? Date.parse(desdeIso) : Number.NEGATIVE_INFINITY;
+  const desde = desdeIso ? parseInstante(desdeIso) : Number.NEGATIVE_INFINITY;
   for (const row of data ?? []) {
     const cuando = String(row.ocurrido_en ?? row.creado_en ?? "");
-    const momento = Date.parse(cuando);
+    const momento = parseInstante(cuando);
     if (Number.isNaN(momento) || momento < desde) {
       continue;
     }
@@ -204,8 +238,7 @@ async function reajustarConteosPosteriores(productoId: string, desdeIso: string 
     }
     const idempotencia = String(row.idempotencia ?? "");
     const movimientos = await cantidadesDe(productoId);
-    const teorica = teoricaAlMomento(movimientos, cuando, idempotencia);
-    const delta = redondear(fijada - teorica, 3);
+    const delta = deltaConteoParaFijada(movimientos, { id: idempotencia, ocurridoEn: cuando, fijada });
     if (Math.abs(delta - (num(row.cantidad) ?? 0)) < 0.0005) {
       continue;
     }
@@ -596,25 +629,33 @@ function mapMovimiento(row: Record<string, unknown>) {
   };
 }
 
-export async function listarExistencias(filtro: { q?: string; proveedorId?: string; bajoMinimo?: boolean }) {
+export async function listarExistencias(filtro: { q?: string; proveedorId?: string; bajoMinimo?: boolean; cursor?: string; limit?: number }) {
   const supabase = getSupabaseAdminClient();
+  const limitRaw = filtro.limit ?? EXISTENCIAS_PAGE_DEFAULT;
+  const limit = Math.min(Math.max(Number.isFinite(limitRaw) ? Math.floor(limitRaw) : EXISTENCIAS_PAGE_DEFAULT, 1), EXISTENCIAS_PAGE_MAX);
   let idsProveedor: string[] | null = null;
   if (filtro.proveedorId) {
-    const { data, error } = await supabase.from("producto_proveedor").select("producto_id").eq("proveedor_id", filtro.proveedorId).eq("activo", true).limit(1000);
-    if (error) {
-      throw error;
-    }
-    idsProveedor = (data ?? []).map((row) => String(row.producto_id));
+    const filas = await paginar(async (from, to) => {
+      const { data, error } = await supabase.from("producto_proveedor").select("producto_id").eq("proveedor_id", filtro.proveedorId).eq("activo", true).range(from, to);
+      if (error) {
+        throw error;
+      }
+      return data ?? [];
+    });
+    idsProveedor = filas.map((row) => String(row.producto_id));
     if (!idsProveedor.length) {
-      return [];
+      return { existencias: [], nextCursor: null as string | null };
     }
   }
   let query = supabase
     .from("products")
     .select("id, nombre, codigo_odoo, codigo_barras, existencia, existencia_contada_en, minimo, maximo, punto_reorden")
     .not("existencia", "is", null)
-    .order("nombre")
-    .limit(200);
+    .order("id")
+    .limit(limit + 1);
+  if (filtro.cursor) {
+    query = query.gt("id", filtro.cursor);
+  }
   if (idsProveedor) {
     query = query.in("id", idsProveedor);
   }
@@ -626,7 +667,10 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
   if (error) {
     throw error;
   }
-  const productos = (data ?? [])
+  const filas = data ?? [];
+  const hayMas = filas.length > limit;
+  const pagina = filas.slice(0, limit);
+  const productos = pagina
     .map((row) => ({
       id: String(row.id),
       nombre: String(row.nombre ?? ""),
@@ -638,26 +682,31 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
       puntoReorden: num(row.punto_reorden),
     }))
     .filter((item) => !filtro.bajoMinimo || (item.minimo != null && item.existencia != null && item.existencia < item.minimo));
+  const nextCursor = hayMas ? String(pagina[pagina.length - 1]?.id ?? "") || null : null;
   if (!productos.length) {
-    return [];
+    return { existencias: [], nextCursor };
   }
-  const { data: movimientos, error: movimientosError } = await supabase
-    .from("existencias_movimientos")
-    .select("id, producto_id, tipo, cantidad, cantidad_fijada, existencia_despues, ref_tipo, ref_id, actor, notas, creado_en")
-    .in("producto_id", productos.map((item) => item.id))
-    .order("creado_en", { ascending: false })
-    .limit(2000);
-  if (movimientosError) {
-    throw movimientosError;
-  }
-  return productos.map((producto) => {
+  const movimientos = await paginar(async (from, to) => {
+    const { data: rows, error: movimientosError } = await supabase
+      .from("existencias_movimientos")
+      .select("id, producto_id, tipo, cantidad, cantidad_fijada, existencia_despues, ref_tipo, ref_id, actor, notas, creado_en")
+      .in("producto_id", productos.map((item) => item.id))
+      .order("creado_en", { ascending: false })
+      .range(from, to);
+    if (movimientosError) {
+      throw movimientosError;
+    }
+    return rows ?? [];
+  });
+  const existencias = productos.map((producto) => {
     const desde = producto.contadoEn;
-    const suyos = (movimientos ?? [])
+    const suyos = movimientos
       .filter((row) => String(row.producto_id) === producto.id && (!desde || String(row.creado_en) >= desde))
       .slice(0, 50)
       .map((row) => mapMovimiento(row as Record<string, unknown>));
     return { ...producto, movimientos: suyos };
   });
+  return { existencias, nextCursor };
 }
 
 export async function registrarMovimientoManual(body: Record<string, unknown>, actor: string) {

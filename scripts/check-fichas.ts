@@ -4,12 +4,16 @@ import {
   aplicarDelta,
   cerrarConteo,
   contactoParaRol,
+  deltaConteoParaFijada,
   deltaMovimiento,
   diferenciaConteo,
   diferencias,
   estadoPedidoSiguiente,
   existenciaDeMovimientos,
+  existenciaDesdeUltimoConteo,
+  existenciaFichaTrasEscritura,
   leerLineasConteo,
+  parseInstante,
   teoricaAlMomento,
   unidadesDeRecepcion,
   FichaError,
@@ -56,7 +60,7 @@ const rutas = [
   ["POST", "/api/agent/inventario/conteos"],
   ["POST", "/api/agent/inventario/conteos/{id}/lineas"],
   ["POST", "/api/agent/inventario/conteos/{id}/cerrar"],
-  ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true"],
+  ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true&cursor=&limit="],
   ["GET", "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo="],
   ["GET", "/api/agent/inventario/pendientes"],
   ["POST", "/api/agent/inventario/movimientos"],
@@ -218,6 +222,31 @@ const teorica = teoricaAlMomento(
   "conteo"
 );
 assert(teorica === -3, "el teórico del conteo no incluye el propio ajuste ni las ventas posteriores");
+assert(!Number.isNaN(parseInstante("2026-12-11 17:03:28.072523+00")), "el instante de Postgres con +00 se puede comparar");
+
+const erdinger = [
+  { id: "venta", tipo: "venta", cantidad: -1, ocurridoEn: "2026-12-11T05:25:44.218Z" },
+  { id: "conteo", tipo: "conteo", cantidad: 0, cantidadFijada: 0, ocurridoEn: "2026-12-11T17:03:28.072Z" },
+  { id: "recepcion", tipo: "recepcion", cantidad: 24, ocurridoEn: "2026-12-16T16:28:12.758Z" },
+];
+assert(existenciaDeMovimientos(erdinger.map((item) => item.cantidad)) === 23, "la suma cruda incluye la venta anterior al conteo");
+assert(existenciaDesdeUltimoConteo(erdinger) === 24, "desde el conteo a 0 la recepción deja 24");
+const deltaErdinger = deltaConteoParaFijada(erdinger, { id: "conteo", ocurridoEn: "2026-12-11T17:03:28.072Z", fijada: 0 });
+assert(deltaErdinger === 1, "el conteo a 0 tiene que absorber la venta de -1");
+const libroErdinger = erdinger.map((item) => (item.id === "conteo" ? { ...item, cantidad: deltaErdinger } : item));
+assert(existenciaDeMovimientos(libroErdinger.map((item) => item.cantidad)) === 24, "con el conteo reajustado la suma coincide con lo contado más lo posterior");
+assert(existenciaFichaTrasEscritura(0, 23, true) === 23, "si el movimiento ya está en el libro, la ficha sigue la suma y no un valor viejo");
+assert(existenciaFichaTrasEscritura(0, 23, false) === 0, "antes de escribir se puede partir de la ficha");
+
+const presidente = [
+  { id: "v1", tipo: "venta", cantidad: -15, ocurridoEn: "2026-12-11T05:00:00.000Z" },
+  { id: "c", tipo: "conteo", cantidad: 115, cantidadFijada: 115, ocurridoEn: "2026-12-11T17:02:58.000Z" },
+  { id: "v2", tipo: "venta", cantidad: -113, ocurridoEn: "2026-12-15T18:00:00.000Z" },
+  { id: "r", tipo: "recepcion", cantidad: 192, ocurridoEn: "2026-12-16T16:28:49.000Z" },
+];
+assert(existenciaDeMovimientos(presidente.map((item) => item.cantidad)) === 179, "ficha incremental = suma cruda 179");
+assert(existenciaDesdeUltimoConteo(presidente) === 194, "el libro desde el conteo es 115 − 113 + 192 = 194");
+assert(deltaConteoParaFijada(presidente, { id: "c", ocurridoEn: "2026-12-11T17:02:58.000Z", fijada: 115 }) === 130, "el conteo absorbe las 15 ventas previas");
 
 const sugerido = sugerirCantidad({ maximo: 50, existencia: 11, unidadesPorCaja: 12, ultimoCosto: 18.5, unidadesVendidas28: 56 });
 assert(sugerido.cajas === 4 && sugerido.unidades === 48 && sugerido.velocidadDiaria === 2 && sugerido.ultimoCosto === 18.5, "el pedido sugerido redondea hacia arriba a la caja y trae el costo y la velocidad");
