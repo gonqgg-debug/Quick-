@@ -606,7 +606,7 @@ export async function revertirCambio(id: string, actor: string, aprobacion: Apro
 }
 
 export async function guardarTurnoAgente(id: string | null, body: Record<string, unknown>, actor: string, aprobacion: AprobacionSensible) {
-  const { anularCajaTurno, createCajaTurno, listCajaTurnos, updateCajaTurno } = await import("@/lib/admin-caja");
+  const { anularCajaTurno, createCajaTurno, updateCajaTurno } = await import("@/lib/admin-caja");
   const { todayDayKey } = await import("@/lib/local-day");
   const hasta = todayDayKey();
   if (id && body.anulado === true) {

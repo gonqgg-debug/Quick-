@@ -158,6 +158,14 @@ function columnaFalta(error: { message?: string } | null | undefined): boolean {
   return Boolean(error?.message && /schema cache|column|does not exist/i.test(error.message));
 }
 
+function sinColumnas(payload: Record<string, unknown>, columnas: string[]): Record<string, unknown> {
+  const base = { ...payload };
+  for (const columna of columnas) {
+    delete base[columna];
+  }
+  return base;
+}
+
 function cajaTurnoPayload(body: CajaTurnoBody, opciones?: { hasta?: string }) {
   const fechaRaw = typeof body.fecha === "string" ? body.fecha.trim() : "";
   const hasta = opciones?.hasta ?? yesterdayDayKey();
@@ -199,8 +207,7 @@ async function insertarTurno(payload: Record<string, unknown>) {
   const supabase = getSupabaseAdminClient();
   const completo = await supabase.from("caja_turnos").insert(payload).select(TURNO_SELECT).single();
   if (completo.error && columnaFalta(completo.error)) {
-    const { cajero: _cajero, anulado: _anulado, ...base } = payload;
-    return supabase.from("caja_turnos").insert(base).select(TURNO_SELECT_BASE).single();
+    return supabase.from("caja_turnos").insert(sinColumnas(payload, ["cajero", "anulado"])).select(TURNO_SELECT_BASE).single();
   }
   return completo;
 }
@@ -209,8 +216,12 @@ async function actualizarTurnoRow(id: string, payload: Record<string, unknown>) 
   const supabase = getSupabaseAdminClient();
   const completo = await supabase.from("caja_turnos").update(payload).eq("id", id).select(TURNO_SELECT).maybeSingle();
   if (completo.error && columnaFalta(completo.error)) {
-    const { cajero: _cajero, anulado: _anulado, anulado_en: _en, anulado_por: _por, anulado_motivo: _motivo, ...base } = payload;
-    return supabase.from("caja_turnos").update(base).eq("id", id).select(TURNO_SELECT_BASE).maybeSingle();
+    return supabase
+      .from("caja_turnos")
+      .update(sinColumnas(payload, ["cajero", "anulado", "anulado_en", "anulado_por", "anulado_motivo"]))
+      .eq("id", id)
+      .select(TURNO_SELECT_BASE)
+      .maybeSingle();
   }
   return completo;
 }
@@ -358,8 +369,7 @@ async function insertarLedger(payload: Record<string, unknown>) {
   const supabase = getSupabaseAdminClient();
   const completo = await supabase.from("caja_ledger").insert(payload).select(LEDGER_SELECT).single();
   if (completo.error && columnaFalta(completo.error)) {
-    const { compra_id: _compra, caja_contraparte: _contra, ...base } = payload;
-    return supabase.from("caja_ledger").insert(base).select(LEDGER_SELECT_BASE).single();
+    return supabase.from("caja_ledger").insert(sinColumnas(payload, ["compra_id", "caja_contraparte"])).select(LEDGER_SELECT_BASE).single();
   }
   return completo;
 }
@@ -368,8 +378,12 @@ async function actualizarLedgerRow(id: string, payload: Record<string, unknown>)
   const supabase = getSupabaseAdminClient();
   const completo = await supabase.from("caja_ledger").update(payload).eq("id", id).select(LEDGER_SELECT).maybeSingle();
   if (completo.error && columnaFalta(completo.error)) {
-    const { compra_id: _compra, caja_contraparte: _contra, ...base } = payload;
-    return supabase.from("caja_ledger").update(base).eq("id", id).select(LEDGER_SELECT_BASE).maybeSingle();
+    return supabase
+      .from("caja_ledger")
+      .update(sinColumnas(payload, ["compra_id", "caja_contraparte"]))
+      .eq("id", id)
+      .select(LEDGER_SELECT_BASE)
+      .maybeSingle();
   }
   return completo;
 }
