@@ -1124,7 +1124,7 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "POST",
     path: "/api/agent/inventario/conteos",
     describe:
-      "Rodrigo abre un conteo. JSON opcional: notas, contadoEn (fecha y hora; sin zona se lee en Santo Domingo) y lineas [{ productoId, anaquel, deposito }]. Null en anaquel o depósito significa que no se contó; 0 significa que se contó y no hay. Responde el preview de la diferencia contra el stock teórico a esa hora y no lo aplica. Para aplicarlo, cierra el conteo.",
+      "Rodrigo o Iris abren un conteo. JSON opcional: notas, contadoEn (fecha y hora; sin zona se lee en Santo Domingo) y lineas [{ productoId, anaquel, deposito }]. Null en anaquel o depósito significa que no se contó; 0 significa que se contó y no hay. Responde el preview de la diferencia contra el stock teórico a esa hora y no lo aplica. Para aplicarlo, cierra el conteo. Iris escribe actor iris en el historial.",
   },
   {
     method: "GET",
@@ -1142,13 +1142,13 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "POST",
     path: "/api/agent/inventario/conteos/{id}/lineas",
     describe:
-      "Rodrigo registra una línea: productoId y ubicacion (anaquel, deposito, almacen, gondola o nevera). En anaquel y depósito la cantidad puede ir null (no se contó) o 0 (se contó y no hay). También vale cantidad en unidades, o cajas con presentacionId más sueltas. fotoId o fotoBase64 son opcionales. contadoPor es quién contó. La misma ubicación del mismo producto se actualiza, no se duplica.",
+      "Rodrigo o Iris registran una línea: productoId y ubicacion (anaquel, deposito, almacen, gondola o nevera). En anaquel y depósito la cantidad puede ir null (no se contó) o 0 (se contó y no hay). También vale cantidad en unidades, o cajas con presentacionId más sueltas. fotoId o fotoBase64 son opcionales. contadoPor es quién contó. La misma ubicación del mismo producto se actualiza, no se duplica. Iris queda como actor iris.",
   },
   {
     method: "POST",
     path: "/api/agent/inventario/conteos/{id}/cerrar",
     describe:
-      "Rodrigo aplica el conteo. Por cada producto con anaquel y depósito genera un ajuste por la diferencia contra el stock teórico a la hora del conteo; las ventas posteriores siguen restando. Si falta anaquel o depósito, no mueve stock y queda en pendientes. Repetir el cierre no crea otro ajuste.",
+      "Rodrigo aplica el conteo. Iris también, pero solo con aprobadoPor: \"gonzalo\" y un motivo. Por cada producto con anaquel y depósito genera un ajuste por la diferencia contra el stock teórico a la hora del conteo; las ventas posteriores siguen restando. Si falta anaquel o depósito, no mueve stock y queda en pendientes. Repetir el cierre no crea otro ajuste.",
   },
   {
     method: "GET",

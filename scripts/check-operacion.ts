@@ -27,6 +27,7 @@ assert(puedeCambiarEtapa("fred", "conciliada"), "Fred marca conciliada");
 assert(!puedeCambiarEtapa("boris", "conciliada"), "Boris no marca conciliada");
 assert(puedeCambiarEtapa("phillip", "registrada"), "Phillip marca registrada");
 assert(puedeCambiarEtapa("fred", "falta_factura"), "Fred deja falta factura");
+assert(puedeCambiarEtapa("rodrigo", "verificada") && puedeCambiarEtapa("rodrigo", "conciliada"), "Rodrigo cambia cualquier etapa");
 assert(!puedeRegistrar({ esCompraPersonal: false, lineas: 3, lineasSinRecepcion: 1 }), "con una línea sin recepción no se registra");
 assert(puedeRegistrar({ esCompraPersonal: false, lineas: 3, lineasSinRecepcion: 0 }), "con todas las líneas confirmadas sí se registra");
 assert(!puedeRegistrar({ esCompraPersonal: false, lineas: 0, lineasSinRecepcion: 0 }), "sin productos no se registra");

@@ -1051,7 +1051,7 @@ export async function publicarEntrega(mesInput: string, body: Record<string, unk
   if (!bot || !esCierreBot(bot)) {
     throw new Error("La entrega tiene que ser de Hans, Fred o Robert");
   }
-  if (actor !== bot && actor !== "admin") {
+  if (actor !== bot && actor !== "admin" && actor !== "rodrigo") {
     throw new Error("Este acceso no puede escribir esa parte");
   }
   const version = await versionParaEscribir(mes);

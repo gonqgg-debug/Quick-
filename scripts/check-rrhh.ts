@@ -11,6 +11,7 @@ import {
   semaforoPrueba,
 } from "../lib/payroll-config";
 import { cuotaMensualEq, vencimientoDe } from "../lib/legal-shared";
+import { LEGAL_AGENT_ENDPOINTS, RRHH_AGENT_ENDPOINTS } from "../lib/rrhh-agent-shared";
 import { pruebaDe } from "../lib/rrhh-shared";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -89,5 +90,8 @@ const vencido = vencimientoDe("2026-12-01", "2026-12-16");
 assert(vencido.nivel === "vencido", "documento vencido");
 assert(cuotaMensualEq(10_000, "quincenal") === 20_000, "cuota quincenal × 2 al mes");
 assert(cuotaMensualEq(5_000, "mensual") === 5_000, "cuota mensual igual");
+
+assert(RRHH_AGENT_ENDPOINTS.length >= 10, "la API de agentes cubre RRHH y nómina");
+assert(LEGAL_AGENT_ENDPOINTS.length >= 8, "la API de agentes cubre la bóveda legal y los préstamos");
 
 console.log("check-rrhh ok");

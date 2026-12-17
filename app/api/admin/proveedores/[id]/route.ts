@@ -1,8 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdminApi } from "@/lib/admin-auth";
-import { parseProveedorInput, updateProveedor, type ProveedorBody } from "@/lib/admin-compras";
+import { getProveedorById, parseProveedorInput, updateProveedor, type ProveedorBody } from "@/lib/admin-compras";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(_request: NextRequest, { params }: { params: { id: string } }) {
+  const auth = await requireAdminApi();
+  if (auth instanceof NextResponse) {
+    return auth;
+  }
+  try {
+    const proveedor = await getProveedorById(params.id);
+    if (!proveedor) {
+      return NextResponse.json({ error: "No encontramos ese proveedor" }, { status: 404 });
+    }
+    return NextResponse.json({ proveedor });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "No pudimos leer el proveedor";
+    console.error("[admin] proveedor get", error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
 
 export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
   const auth = await requireAdminApi();

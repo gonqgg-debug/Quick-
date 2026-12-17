@@ -10,7 +10,9 @@ import {
   type CandidatoContexto,
   type ConsultaContexto,
 } from "@/lib/hechos-shared";
+import { coincidenciasCatalogoExterno, contarCatalogoExterno, listarArchivosProveedor } from "@/lib/catalogo-externo";
 import { listarHechos } from "@/lib/hechos";
+import { listarHechosNegocio } from "@/lib/hechos-negocio";
 import { todayDayKey } from "@/lib/local-day";
 import { ventas28 } from "@/lib/pedidos-compra";
 import { getSupabaseAdminClient } from "@/lib/supabase";
@@ -487,12 +489,13 @@ async function productoDeContexto(productoId: string) {
 }
 
 async function contextoDeProducto(productoId: string, proveedorId: string | null) {
-  const [ficha, movimientos, fotos, preguntas, hechos, conteo, relaciones] = await Promise.all([
+  const [ficha, movimientos, fotos, preguntas, hechos, hechosNegocio, conteo, relaciones] = await Promise.all([
     productoDeContexto(productoId),
     movimientosDe(productoId),
     fotosDe(productoId),
     preguntasDeProducto(productoId),
     listarHechos({ productoId }),
+    listarHechosNegocio({ productoId }),
     ultimoConteoDe(productoId, null),
     listarRelaciones({ productoId }),
   ]);
@@ -542,6 +545,7 @@ async function contextoDeProducto(productoId: string, proveedorId: string | null
     fotosInternas: { fuente: "producto_fotos_internas" as const, items: fotos },
     preguntasAbiertas: { fuente: "factura_preguntas" as const, items: preguntas },
     hechos: { fuente: "hechos" as const, items: hechos },
+    hechosNegocio: { fuente: "hechos_negocio" as const, items: hechosNegocio },
     sugerido,
   };
 }
@@ -579,11 +583,17 @@ async function hechosDeLinea(proveedorId: string, textoLinea: string) {
   return hechos.filter((hecho) => (hecho.fuenteId != null && lineas.has(hecho.fuenteId)) || coincideTextoLinea(textoLinea, hecho.texto));
 }
 
-async function bloqueProveedor(proveedorId: string | null) {
+async function bloqueProveedor(proveedorId: string | null, textoLinea: string | null) {
   if (!proveedorId) {
     return null;
   }
-  const ficha = await fichaProveedorPublica(proveedorId, "lectura");
+  const [ficha, itemsActivos, coincidencias, archivos, hechosNegocio] = await Promise.all([
+    fichaProveedorPublica(proveedorId, "lectura"),
+    contarCatalogoExterno(proveedorId),
+    textoLinea ? coincidenciasCatalogoExterno(proveedorId, textoLinea) : Promise.resolve([]),
+    listarArchivosProveedor(proveedorId),
+    listarHechosNegocio({ proveedorId }),
+  ]);
   return {
     fuente: "proveedores" as const,
     id: ficha.id,
@@ -599,6 +609,30 @@ async function bloqueProveedor(proveedorId: string | null) {
       principal: contacto.principal,
       lineasMarcas: contacto.lineasMarcas,
     })),
+    catalogoExterno: {
+      fuente: "catalogo_externo_proveedor" as const,
+      itemsActivos,
+      coincidencias: coincidencias.map((item) => ({
+        id: item.id,
+        codigoProveedor: item.codigoProveedor,
+        nombre: item.nombre,
+        presentacion: item.presentacion,
+        precioLista: item.precioLista,
+        productoId: item.productoId,
+      })),
+    },
+    archivosProveedor: {
+      fuente: "archivos_proveedor" as const,
+      items: archivos.map((archivo) => ({
+        id: archivo.id,
+        filename: archivo.filename,
+        mime: archivo.mime,
+        tipo: archivo.tipo,
+        nota: archivo.nota,
+        creadoEn: archivo.creadoEn,
+      })),
+    },
+    hechosNegocio: { fuente: "hechos_negocio" as const, items: hechosNegocio },
   };
 }
 
@@ -610,6 +644,7 @@ const VACIO_SIN_PRODUCTO = {
   proveedores: { fuente: "producto_proveedor" as const, items: [] as [] },
   fotosInternas: { fuente: "producto_fotos_internas" as const, items: [] as [] },
   sugerido: null,
+  hechosNegocio: { fuente: "hechos_negocio" as const, items: [] as [] },
 };
 
 async function contextoSinProducto(proveedorId: string, textoLinea: string) {
@@ -650,7 +685,7 @@ export async function leerContexto(consulta: ConsultaContexto) {
   }
   return {
     entrada: { ...consulta, proveedor: proveedorId },
-    proveedor: await bloqueProveedor(proveedorId),
+    proveedor: await bloqueProveedor(proveedorId, consulta.texto),
     ...cuerpo,
   };
 }

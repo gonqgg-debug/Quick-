@@ -124,8 +124,8 @@ export function AdminProveedores() {
             <DataTableTh numeric>Días</DataTableTh>
             <DataTableTh className="whitespace-nowrap">Forma de pago</DataTableTh>
             <DataTableTh>Notas</DataTableTh>
-            <DataTableTh className="w-24">
-              <span className="sr-only">Editar</span>
+            <DataTableTh className="w-40">
+              <span className="sr-only">Acciones</span>
             </DataTableTh>
           </DataTableHead>
           <tbody>
@@ -140,14 +140,19 @@ export function AdminProveedores() {
                   {proveedor.notas || "—"}
                 </DataTableCell>
                 <DataTableCell>
-                  <button
-                    type="button"
-                    onClick={() => setEditing(proveedor)}
-                    className="text-sm font-bold"
-                    style={{ color: brand.green }}
-                  >
-                    Editar
-                  </button>
+                  <div className="flex flex-wrap gap-3">
+                    <a href={`/admin/proveedores/${proveedor.id}`} className="text-sm font-bold" style={{ color: brand.green }}>
+                      Catálogo
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(proveedor)}
+                      className="text-sm font-bold"
+                      style={{ color: brand.green }}
+                    >
+                      Editar
+                    </button>
+                  </div>
                 </DataTableCell>
               </DataTableRow>
             ))}

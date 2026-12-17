@@ -6,7 +6,7 @@ import { agregarLineaConteo } from "@/lib/inventario";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
-  const rol = await requireAgentRol(request, ["rodrigo"]);
+  const rol = await requireAgentRol(request, ["rodrigo", "iris"]);
   if (rol instanceof NextResponse) {
     return rol;
   }

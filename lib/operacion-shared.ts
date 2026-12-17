@@ -4,7 +4,7 @@ import { isMonthKey } from "@/lib/admin-parametros-shared";
 
 export type Actor = AgentRol | "admin";
 
-export const OPERACION_BOTS = ["rodrigo", "phillip", "boris", "fred", "hans", "matt", "troy", "robert"] as const;
+export const OPERACION_BOTS = ["rodrigo", "phillip", "boris", "fred", "hans", "matt", "troy", "robert", "iris"] as const;
 export type OperacionBot = (typeof OPERACION_BOTS)[number];
 
 export const CIERRE_BOTS = ["hans", "fred", "robert"] as const;
@@ -52,7 +52,7 @@ const ETAPA_ACTORES: Record<FacturaEstado, readonly Actor[]> = {
 };
 
 export function puedeCambiarEtapa(actor: Actor, estado: FacturaEstado): boolean {
-  return ETAPA_ACTORES[estado].includes(actor);
+  return actor === "rodrigo" || ETAPA_ACTORES[estado].includes(actor);
 }
 
 export type RecepcionConteo = {
@@ -340,7 +340,7 @@ export const OPERACION_AGENT_ENDPOINTS = [
   {
     method: "POST",
     path: "/api/agent/decisiones",
-    describe: "Cualquier bot abre una decisión de sí o no. No puede contestarla.",
+    describe: "Cualquier bot, incluido Iris, abre una decisión de sí o no. No puede contestarla. Iris no aprueba pedidos ni toca caja o banco.",
   },
   {
     method: "GET",

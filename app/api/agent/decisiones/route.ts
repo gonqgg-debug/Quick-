@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const rol = await requireAgentRol(request, ["rodrigo", "phillip", "boris", "fred", "hans", "matt", "troy", "robert"]);
+  const rol = await requireAgentRol(request, ["rodrigo", "phillip", "boris", "fred", "hans", "matt", "troy", "robert", "iris"]);
   if (rol instanceof NextResponse) {
     return rol;
   }

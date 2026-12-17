@@ -12,7 +12,19 @@ export function bearerMatches(header: string | null, token: string): boolean {
   return timingSafeEqual(digest(received), digest(expected));
 }
 
-export const AGENT_ROLES = ["lectura", "rodrigo", "phillip", "boris", "fred", "hans", "matt", "troy", "robert", "miles"] as const;
+export const AGENT_ROLES = [
+  "lectura",
+  "rodrigo",
+  "phillip",
+  "boris",
+  "fred",
+  "hans",
+  "matt",
+  "troy",
+  "robert",
+  "miles",
+  "iris",
+] as const;
 
 export type AgentRol = (typeof AGENT_ROLES)[number];
 
@@ -26,7 +38,13 @@ const ROLE_ENV: Record<Exclude<AgentRol, "lectura">, string> = {
   troy: "AGENT_TOKEN_TROY",
   robert: "AGENT_TOKEN_ROBERT",
   miles: "AGENT_TOKEN_MILES",
+  iris: "AGENT_TOKEN_IRIS",
 };
+
+/** Rodrigo puede escribir cualquier ruta de agente. El resto solo entra si está en la lista. */
+export function rolPuede(rol: AgentRol, allowed: readonly AgentRol[]): boolean {
+  return rol === "rodrigo" || allowed.includes(rol);
+}
 
 export function agentApiConfigurada(): boolean {
   if (process.env.AGENT_API_TOKEN?.trim()) {
@@ -89,7 +107,7 @@ export async function requireAgentRol(request: NextRequest, allowed: readonly Ag
     }
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
-  if (!allowed.includes(rol)) {
+  if (!rolPuede(rol, allowed)) {
     return NextResponse.json({ error: "Este acceso no puede escribir esa parte" }, { status: 403 });
   }
   return rol;
