@@ -5,8 +5,11 @@ import {
   coincideCatalogo,
   leerItemsCatalogo,
   normalizarClaveCatalogo,
+  relevanciaCatalogo,
+  sanearBusquedaCatalogo,
   type ItemCatalogoEntrada,
   type ItemCatalogoExterno,
+  type ItemCatalogoExternoGlobal,
 } from "@/lib/catalogo-externo-shared";
 import { esEsquemaPendiente, FichaError } from "@/lib/fichas-shared";
 import { isUuid } from "@/lib/facturas-shared";
@@ -38,6 +41,8 @@ export type ArchivoProveedor = {
 
 const ITEM_SELECT =
   "id, proveedor_id, codigo_proveedor, nombre, presentacion, nombre_norm, presentacion_norm, precio_lista, unidad, producto_id, archivo_fuente, activo, creado_en, actualizado_en";
+const ITEM_SELECT_GLOBAL = `${ITEM_SELECT}, proveedores ( nombre )`;
+const CATALOGO_EXTERNO_GLOBAL_SCAN = 500;
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -59,6 +64,36 @@ function mapItem(row: Record<string, unknown>): ItemCatalogoExterno {
     activo: row.activo !== false,
     creadoEn: String(row.creado_en ?? ""),
     actualizadoEn: String(row.actualizado_en ?? ""),
+  };
+}
+
+function nombreProveedorDe(row: Record<string, unknown>, fallbackId: string): string {
+  const embed = row.proveedores;
+  const raw = Array.isArray(embed) ? embed[0] : embed;
+  if (raw && typeof raw === "object") {
+    const nombre = (raw as { nombre?: unknown }).nombre;
+    if (typeof nombre === "string" && nombre.trim()) {
+      return nombre.trim();
+    }
+  }
+  return fallbackId;
+}
+
+function mapItemGlobal(row: Record<string, unknown>): ItemCatalogoExternoGlobal {
+  const item = mapItem(row);
+  return {
+    id: item.id,
+    proveedorId: item.proveedorId,
+    proveedorNombre: nombreProveedorDe(row, item.proveedorId),
+    codigoProveedor: item.codigoProveedor,
+    nombre: item.nombre,
+    presentacion: item.presentacion,
+    precioLista: item.precioLista,
+    unidad: item.unidad,
+    productoId: item.productoId,
+    archivoFuente: item.archivoFuente,
+    activo: item.activo,
+    updatedAt: item.actualizadoEn,
   };
 }
 
@@ -157,7 +192,7 @@ export async function listarCatalogoExterno(
     .eq("proveedor_id", proveedorId)
     .order("nombre_norm")
     .range(offset, offset + CATALOGO_EXTERNO_PAGE);
-  const q = (filtro.q ?? "").replace(/[%*,()\\]/g, " ").trim().slice(0, 80);
+  const q = sanearBusquedaCatalogo(filtro.q);
   if (q) {
     query = query.or(`nombre.ilike.%${q}%,presentacion.ilike.%${q}%,codigo_proveedor.ilike.%${q}%`);
   }
@@ -169,6 +204,68 @@ export async function listarCatalogoExterno(
     throw error;
   }
   const rows = (data ?? []).map((row) => mapItem(row as Record<string, unknown>));
+  const hasMore = rows.length > CATALOGO_EXTERNO_PAGE;
+  const items = hasMore ? rows.slice(0, CATALOGO_EXTERNO_PAGE) : rows;
+  return {
+    items,
+    nextCursor: hasMore ? String(offset + CATALOGO_EXTERNO_PAGE) : null,
+  };
+}
+
+export async function buscarCatalogosExternos(filtro: {
+  q?: string | null;
+  proveedorId?: string | null;
+  activo?: boolean | null;
+  cursor?: string | null;
+}): Promise<{ items: ItemCatalogoExternoGlobal[]; nextCursor: string | null }> {
+  const proveedorId = (filtro.proveedorId ?? "").trim();
+  if (proveedorId && !isUuid(proveedorId)) {
+    throw new FichaError("El proveedorId no es un UUID");
+  }
+  const offset = Math.max(0, Number.parseInt(filtro.cursor ?? "0", 10) || 0);
+  const q = sanearBusquedaCatalogo(filtro.q);
+  const supabase = getSupabaseAdminClient();
+  let query = supabase.from("catalogo_externo_proveedor").select(ITEM_SELECT_GLOBAL);
+  if (proveedorId) {
+    query = query.eq("proveedor_id", proveedorId);
+  }
+  if (filtro.activo === true) {
+    query = query.eq("activo", true);
+  } else if (filtro.activo === false) {
+    query = query.eq("activo", false);
+  }
+  if (q) {
+    query = query.or(`nombre.ilike.%${q}%,presentacion.ilike.%${q}%,codigo_proveedor.ilike.%${q}%`);
+    query = query.order("nombre_norm").range(0, CATALOGO_EXTERNO_GLOBAL_SCAN - 1);
+  } else {
+    query = query.order("nombre_norm").range(offset, offset + CATALOGO_EXTERNO_PAGE);
+  }
+  const { data, error } = await query;
+  if (error) {
+    if (esEsquemaPendiente(error)) {
+      throw new FichaError("Falta aplicar la migración del catálogo externo.", 500);
+    }
+    throw error;
+  }
+  let rows = (data ?? []).map((row) => mapItemGlobal(row as Record<string, unknown>));
+  if (q) {
+    rows = rows
+      .map((item) => ({ item, score: relevanciaCatalogo(q, item) }))
+      .sort((left, right) => {
+        if (right.score !== left.score) {
+          return right.score - left.score;
+        }
+        return left.item.nombre.localeCompare(right.item.nombre, "es");
+      })
+      .map((entry) => entry.item);
+    const page = rows.slice(offset, offset + CATALOGO_EXTERNO_PAGE + 1);
+    const hasMore = page.length > CATALOGO_EXTERNO_PAGE;
+    const items = hasMore ? page.slice(0, CATALOGO_EXTERNO_PAGE) : page;
+    return {
+      items,
+      nextCursor: hasMore ? String(offset + CATALOGO_EXTERNO_PAGE) : null,
+    };
+  }
   const hasMore = rows.length > CATALOGO_EXTERNO_PAGE;
   const items = hasMore ? rows.slice(0, CATALOGO_EXTERNO_PAGE) : rows;
   return {

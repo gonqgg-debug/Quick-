@@ -309,6 +309,12 @@ function ParametrosNomina() {
           srlPatronal: num("srlPatronal"),
           infotepPatronal: num("infotepPatronal"),
           topeCotizableMensual: num("topeCotizableMensual"),
+          topeSfsMensual: num("topeSfsMensual"),
+          topeAfpMensual: num("topeAfpMensual"),
+          topeSrlMensual: num("topeSrlMensual"),
+          vacacionesDiasAnio: num("vacacionesDiasAnio"),
+          vacacionesDiasCincoAnios: num("vacacionesDiasCincoAnios"),
+          vacacionesMinimoMeses: num("vacacionesMinimoMeses"),
         }),
       });
       const body = (await response.json().catch(() => null)) as { parametros?: PayrollConfig; error?: string } | null;
@@ -357,7 +363,13 @@ function ParametrosNomina() {
                 ["sfsPatronal", "SFS patronal", parametros.sfsPatronal],
                 ["srlPatronal", "SRL patronal", parametros.srlPatronal],
                 ["infotepPatronal", "INFOTEP patronal", parametros.infotepPatronal],
-                ["topeCotizableMensual", "Tope cotizable mensual", parametros.topeCotizableMensual],
+                ["topeSfsMensual", "Tope SFS mensual", parametros.topeSfsMensual],
+                ["topeAfpMensual", "Tope AFP mensual", parametros.topeAfpMensual],
+                ["topeSrlMensual", "Tope SRL mensual", parametros.topeSrlMensual],
+                ["topeCotizableMensual", "Tope cotizable (respaldo)", parametros.topeCotizableMensual],
+                ["vacacionesDiasAnio", "Vacaciones días / año", parametros.vacacionesDiasAnio],
+                ["vacacionesDiasCincoAnios", "Vacaciones días a 5 años", parametros.vacacionesDiasCincoAnios],
+                ["vacacionesMinimoMeses", "Vacaciones mínimo meses", parametros.vacacionesMinimoMeses],
               ] as const
             ).map(([name, label, value]) => (
               <label key={name} className={adminLabelClass}>

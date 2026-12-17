@@ -15,7 +15,7 @@ export const RRHH_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/rrhh/empleados/{id}",
     describe:
-      "Ficha del empleado con documentos, historial de nómina y liquidación estimada (preaviso y cesantía). Solo Rodrigo.",
+      "Ficha del empleado con documentos, historial de nómina y liquidación estimada desglosada: preaviso, cesantía, vacaciones y regalía. Trae totalDesahucio (despido sin causa) y totalDerechosAdquiridos (solo vacaciones + regalía, para renuncia o salida antes de 3 meses). Solo Rodrigo.",
   },
   {
     method: "PATCH",
@@ -73,7 +73,8 @@ export const RRHH_AGENT_ENDPOINTS = [
   {
     method: "GET",
     path: "/api/agent/rrhh/parametros",
-    describe: "Tasas de TSS, ISR y prestaciones. Lo que no está en la tabla sale de lib/payroll-config.ts. Solo Rodrigo.",
+    describe:
+      "Tasas de TSS, ISR y prestaciones. Topes cotizables separados: topeSfsMensual, topeAfpMensual y topeSrlMensual; topeCotizableMensual queda de respaldo si falta alguno. Lo que no está en la tabla sale de lib/payroll-config.ts. Solo Rodrigo.",
   },
   {
     method: "PATCH",

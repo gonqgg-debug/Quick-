@@ -247,12 +247,24 @@ export function AdminEmpleado({ empleadoId }: { empleadoId: string }) {
       <section className="mt-6 rounded-lg border border-[#E5E7EB] bg-white p-5">
         <h2 className="font-display text-lg font-bold">Estimado de liquidación al día de hoy</h2>
         <p className="mt-1 text-sm text-brand-muted">{liquidacion.aviso}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <MoneyCard label={`Preaviso (${liquidacion.preavisoDias} d)`} value={liquidacion.preaviso} />
-          <MoneyCard label={`Cesantía (${liquidacion.cesantiaDias} d)`} value={liquidacion.cesantia} />
+          <MoneyCard label={`Auxilio de cesantía (${liquidacion.cesantiaDias} d)`} value={liquidacion.cesantia} />
           <MoneyCard label={`Vacaciones (${liquidacion.vacacionesDias} d)`} value={liquidacion.vacaciones} />
-          <MoneyCard label="Regalía proporcional" value={liquidacion.regalia} />
-          <MoneyCard label="Total estimado" value={liquidacion.total} emphasize />
+          <MoneyCard label="Regalía pascual proporcional" value={liquidacion.regalia} />
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <MoneyCard
+            label="Total desahucio / despido sin causa"
+            hint="Preaviso + cesantía + vacaciones + regalía"
+            value={liquidacion.totalDesahucio}
+            emphasize
+          />
+          <MoneyCard
+            label="Total derechos adquiridos"
+            hint="Solo vacaciones + regalía. Útil para renuncia o salida antes de 3 meses."
+            value={liquidacion.totalDerechosAdquiridos}
+          />
         </div>
       </section>
 
@@ -318,11 +330,22 @@ function Field({
   );
 }
 
-function MoneyCard({ label, value, emphasize }: { label: string; value: number; emphasize?: boolean }) {
+function MoneyCard({
+  label,
+  value,
+  emphasize,
+  hint,
+}: {
+  label: string;
+  value: number;
+  emphasize?: boolean;
+  hint?: string;
+}) {
   return (
     <div className="rounded-2xl px-4 py-3" style={{ backgroundColor: emphasize ? brand.paleGreen : "#F8FAF7" }}>
       <p className="text-xs font-bold uppercase tracking-wide text-brand-muted">{label}</p>
       <p className="mt-1 text-lg font-bold tabular-nums">{formatPrice(value)}</p>
+      {hint ? <p className="mt-1 text-xs text-brand-muted">{hint}</p> : null}
     </div>
   );
 }

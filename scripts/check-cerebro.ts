@@ -6,6 +6,7 @@ import {
   claveCatalogoExterno,
   coincideCatalogo,
   leerItemsCatalogo,
+  relevanciaCatalogo,
 } from "../lib/catalogo-externo-shared";
 import { FichaError } from "../lib/fichas-shared";
 import { HECHOS_NEGOCIO_AGENT_ENDPOINTS, HECHOS_NEGOCIO_ESCRIBEN, leerAltaHechoNegocio } from "../lib/hechos-negocio-shared";
@@ -37,6 +38,11 @@ assert(sinCodigo.tipo === "nombre" && sinCodigo.nombreNorm.includes("coca") && s
 
 assert(coincideCatalogo("coca 2l", { nombre: "Coca-Cola 2L", presentacion: null, codigoProveedor: "X" }), "el texto del contexto pega en el catálogo externo");
 assert(!coincideCatalogo("sprite", { nombre: "Coca-Cola 2L", presentacion: null, codigoProveedor: null }), "otro producto no pega");
+assert(
+  relevanciaCatalogo("ACE-1", { nombre: "Aceite", presentacion: null, codigoProveedor: "ACE-1" }) >
+    relevanciaCatalogo("ACE-1", { nombre: "Aceite ACE-1 extra", presentacion: null, codigoProveedor: null }),
+  "el código del proveedor pesa más que el nombre"
+);
 
 const lote = leerItemsCatalogo([{ nombre: "Aceite", codigoProveedor: "ACE-1", precioLista: 10 }]);
 assert(lote.length === 1 && lote[0]?.nombre === "Aceite", "lee un ítem del lote");
@@ -64,6 +70,7 @@ const mp3 = sniffProveedorArchivo(Uint8Array.from([0x49, 0x44, 0x33, 0x04, 0x00]
 assert(mp3 === "audio/mpeg", "un MP3 se reconoce");
 
 const rutasCatalogo = [
+  ["GET", "/api/agent/catalogos-externos?q=&proveedorId=&activo=&cursor="],
   ["GET", "/api/agent/proveedores/{id}/catalogo-externo?q=&cursor="],
   ["POST", "/api/agent/proveedores/{id}/catalogo-externo"],
   ["GET", "/api/agent/proveedores/{id}/archivos"],
@@ -78,7 +85,7 @@ for (const [method, path] of rutasCatalogo) {
 }
 
 const rutasHechos = [
-  ["GET", "/api/agent/hechos-negocio?producto=&proveedor=&activo="],
+  ["GET", "/api/agent/hechos-negocio?producto=&proveedor=&sujetoTipo=&q=&activo="],
   ["POST", "/api/agent/hechos-negocio"],
   ["PATCH", "/api/agent/hechos-negocio/{id}"],
   ["DELETE", "/api/agent/hechos-negocio/{id}"],

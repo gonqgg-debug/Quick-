@@ -15,6 +15,8 @@ export async function GET(request: NextRequest) {
     const hechos = await listarHechosNegocio({
       productoId: search.get("producto") ?? search.get("productoId"),
       proveedorId: search.get("proveedor") ?? search.get("proveedorId"),
+      sujetoTipo: search.get("sujetoTipo") ?? search.get("sujeto"),
+      q: search.get("q") ?? search.get("texto"),
       incluirInactivos: search.get("activo") === "false",
     });
     return NextResponse.json({ hechos });

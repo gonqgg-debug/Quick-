@@ -9,9 +9,11 @@ Módulos de administración (mismo login de admin que el resto del panel). Nada 
 Ahí están, con comentarios:
 
 - Período de prueba de 90 días y semáforo (verde / amarillo / rojo / prestaciones)
-- TSS empleado (AFP, SFS) y patrono (AFP, SFS, SRL, INFOTEP) + tope cotizable
+- TSS empleado (AFP, SFS) y patrono (AFP, SFS, SRL, INFOTEP)
+- Topes cotizables mensuales separados (`topeSfsMensual`, `topeAfpMensual`, `topeSrlMensual`); `topeCotizableMensual` queda de respaldo si falta alguno
 - Tramos anuales de ISR (DGII)
 - Preaviso (art. 76), cesantía (art. 80), vacaciones y regalía pascual
+- Liquidación estimada con dos totales: desahucio/despido sin causa (preaviso + cesantía + vacaciones + regalía) y derechos adquiridos (solo vacaciones + regalía)
 - Divisor de días de salario del mes (23.83 por defecto)
 
 **Overrides sin redesplegar:** tabla `rrhh_nomina_parametros` (una fila, `id = 1`), editable vía `GET/PATCH /api/admin/rrhh/parametros`. El JSON `config` pisa los defaults.

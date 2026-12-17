@@ -2,6 +2,7 @@ import { registrarCambiosAgente } from "@/lib/agent-sensible";
 import { isUuid } from "@/lib/facturas-shared";
 import { esEsquemaPendiente, FichaError } from "@/lib/fichas-shared";
 import {
+  HECHOS_NEGOCIO_SUJETOS,
   leerAltaHechoNegocio,
   recortarHechoNegocio,
   type HechoNegocio,
@@ -24,11 +25,21 @@ function mapHecho(row: Record<string, unknown>): HechoNegocio {
   };
 }
 
+function sanearTextoHecho(value: string | null | undefined): string {
+  return (value ?? "").replace(/[%*,()\\]/g, " ").trim().slice(0, 80);
+}
+
 export async function listarHechosNegocio(filtro: {
   productoId?: string | null;
   proveedorId?: string | null;
+  sujetoTipo?: string | null;
+  q?: string | null;
   incluirInactivos?: boolean;
 }): Promise<HechoNegocio[]> {
+  const sujetoTipo = (filtro.sujetoTipo ?? "").trim();
+  if (sujetoTipo && !(HECHOS_NEGOCIO_SUJETOS as readonly string[]).includes(sujetoTipo)) {
+    throw new FichaError("sujetoTipo tiene que ser general, producto o proveedor");
+  }
   try {
     const supabase = getSupabaseAdminClient();
     let query = supabase.from("hechos_negocio").select(SELECT).order("creado_en", { ascending: false }).limit(80);
@@ -39,6 +50,12 @@ export async function listarHechosNegocio(filtro: {
       query = query.eq("sujeto_tipo", "producto").eq("sujeto_id", filtro.productoId);
     } else if (filtro.proveedorId) {
       query = query.eq("sujeto_tipo", "proveedor").eq("sujeto_id", filtro.proveedorId);
+    } else if (sujetoTipo) {
+      query = query.eq("sujeto_tipo", sujetoTipo);
+    }
+    const q = sanearTextoHecho(filtro.q);
+    if (q) {
+      query = query.ilike("texto", `%${q}%`);
     }
     const { data, error } = await query;
     if (error) {

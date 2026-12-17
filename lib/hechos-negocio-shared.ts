@@ -21,9 +21,9 @@ export type HechoNegocio = {
 export const HECHOS_NEGOCIO_AGENT_ENDPOINTS = [
   {
     method: "GET",
-    path: "/api/agent/hechos-negocio?producto=&proveedor=&activo=",
+    path: "/api/agent/hechos-negocio?producto=&proveedor=&sujetoTipo=&q=&activo=",
     describe:
-      "Reglas operativas vigentes, distintas de la tabla hechos (alias, ligue, pregunta, conteo, recepción, fusión). producto o proveedor filtran el sujeto. activo=false incluye las dadas de baja. Cualquier token de agente lee.",
+      "Reglas operativas vigentes, distintas de la tabla hechos (alias, ligue, pregunta, conteo, recepción, fusión). producto o proveedor filtran el sujeto por id. sujetoTipo (general, producto o proveedor) filtra el tipo. q busca en el texto, sin distinguir mayúsculas. activo=false incluye las dadas de baja. Cualquier token de agente lee.",
   },
   {
     method: "POST",

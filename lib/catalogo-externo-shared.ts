@@ -21,6 +21,21 @@ export type ItemCatalogoExterno = {
   actualizadoEn: string;
 };
 
+export type ItemCatalogoExternoGlobal = {
+  id: string;
+  proveedorId: string;
+  proveedorNombre: string;
+  codigoProveedor: string | null;
+  nombre: string;
+  presentacion: string | null;
+  precioLista: number | null;
+  unidad: string | null;
+  productoId: string | null;
+  archivoFuente: string | null;
+  activo: boolean;
+  updatedAt: string;
+};
+
 export type ItemCatalogoEntrada = {
   codigoProveedor: string | null;
   nombre: string;
@@ -37,6 +52,12 @@ export type ClaveCatalogoExterno =
   | { tipo: "nombre"; nombreNorm: string; presentacionNorm: string };
 
 export const CATALOGO_EXTERNO_AGENT_ENDPOINTS = [
+  {
+    method: "GET",
+    path: "/api/agent/catalogos-externos?q=&proveedorId=&activo=&cursor=",
+    describe:
+      "Busca el catálogo externo de todos los proveedores a la vez por código, nombre o presentación, sin distinguir mayúsculas. Página de 50 con cursor, ordenado por relevancia si hay q y si no por nombre. Filtra por proveedorId y activo. Cada ítem trae id, proveedorId, proveedorNombre, codigoProveedor, nombre, presentacion, precioLista, unidad, productoId, archivoFuente, activo y updatedAt. Cualquier token de agente lee. No es el catálogo de la tienda.",
+  },
   {
     method: "GET",
     path: "/api/agent/proveedores/{id}/catalogo-externo?q=&cursor=",
@@ -159,15 +180,38 @@ export function leerItemsCatalogo(raw: unknown): ItemCatalogoEntrada[] {
   });
 }
 
+export function sanearBusquedaCatalogo(value: string | null | undefined): string {
+  return (value ?? "").replace(/[%*,()\\]/g, " ").trim().slice(0, 80);
+}
+
 export function coincideCatalogo(busqueda: string, item: { nombre: string; presentacion: string | null; codigoProveedor: string | null }): boolean {
+  return relevanciaCatalogo(busqueda, item) > 0;
+}
+
+export function relevanciaCatalogo(
+  busqueda: string,
+  item: { nombre: string; presentacion: string | null; codigoProveedor: string | null }
+): number {
   const q = normalizarClaveCatalogo(busqueda);
   if (!q) {
-    return false;
+    return 0;
   }
-  const haystack = `${normalizarClaveCatalogo(item.nombre)} ${normalizarClaveCatalogo(item.presentacion)} ${(item.codigoProveedor ?? "").trim().toLowerCase()}`;
+  const codigo = normalizarClaveCatalogo(item.codigoProveedor);
+  const nombre = normalizarClaveCatalogo(item.nombre);
+  const presentacion = normalizarClaveCatalogo(item.presentacion);
+  const haystack = `${nombre} ${presentacion} ${codigo}`;
+  if (codigo && (codigo === q || codigo.startsWith(q) || q.startsWith(codigo))) {
+    return 300;
+  }
+  if (nombre === q) {
+    return 200;
+  }
   if (haystack.includes(q)) {
-    return true;
+    return 100;
   }
   const tokens = q.split(" ").filter((token) => token.length >= 2);
-  return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
+  if (tokens.length > 0 && tokens.every((token) => haystack.includes(token))) {
+    return 50 + tokens.length;
+  }
+  return 0;
 }

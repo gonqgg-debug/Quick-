@@ -5,7 +5,9 @@ import {
   DIAS_PERIODO_PRUEBA,
   diasTrabajados,
   isrMensual,
+  mergePayrollConfig,
   PAYROLL_CONFIG_DOC,
+  PAYROLL_DEFAULTS,
   roundMoney,
   salarioBaseDelPeriodo,
   semaforoPrueba,
@@ -56,6 +58,24 @@ const linea = calcularNominaLinea({ salarioMensual: 40_000, frecuencia: "quincen
 assert(linea.ingresos.salarioBasePeriodo === 20_000, "base del período");
 assert(linea.afpEmpleado > 0 && linea.sfsEmpleado > 0, "TSS empleado");
 assert(linea.afpPatronal > linea.afpEmpleado, "AFP patronal es mayor");
+assert(linea.baseAfp === linea.baseSfs && linea.baseSrl === linea.baseAfp, "sin topes distintos las bases coinciden");
+
+const soloRespaldo = mergePayrollConfig({ topeCotizableMensual: 100_000 });
+assert(soloRespaldo.topeSfsMensual === 100_000 && soloRespaldo.topeAfpMensual === 100_000 && soloRespaldo.topeSrlMensual === 100_000, "el tope único respalda SFS, AFP y SRL");
+const topesSeparados = mergePayrollConfig({
+  ...PAYROLL_DEFAULTS,
+  topeCotizableMensual: 200_000,
+  topeSfsMensual: 80_000,
+  topeAfpMensual: 150_000,
+  topeSrlMensual: 120_000,
+});
+const alto = calcularNominaLinea({ salarioMensual: 300_000, frecuencia: "mensual", config: topesSeparados });
+assert(alto.baseSfs === 80_000, "SFS usa su tope");
+assert(alto.baseAfp === 150_000, "AFP usa su tope");
+assert(alto.baseSrl === 120_000, "SRL usa su tope");
+assert(alto.sfsEmpleado === roundMoney(80_000 * topesSeparados.sfsEmpleado), "SFS se calcula sobre su base");
+assert(alto.afpEmpleado === roundMoney(150_000 * topesSeparados.afpEmpleado), "AFP se calcula sobre su base");
+assert(alto.srlPatronal === roundMoney(120_000 * topesSeparados.srlPatronal), "SRL se calcula sobre su base");
 assert(linea.infotepPatronal === 200, "INFOTEP 1% sobre ingresos del período");
 assert(linea.neto === roundMoney(linea.totalIngresos - linea.totalDeduccionesEmpleado), "neto = ingresos - deducciones");
 assert(linea.costoEmpresa === roundMoney(linea.totalIngresos + linea.totalAportesPatronales), "costo empresa incluye patrono");
@@ -78,11 +98,31 @@ assert(isrAlto > 0, "ISR en tramo gravado");
 const nuevo = calcularLiquidacion({ salarioMensual: 40_000, fechaIngreso: "2026-11-01", hoy: "2026-12-01" });
 assert(nuevo.preaviso === 0 && nuevo.cesantia === 0, "en prueba no hay preaviso ni cesantía");
 assert(nuevo.esEstimado, "la liquidación se marca como estimado");
+assert(nuevo.vacaciones === 0, "antes del mínimo de meses no hay vacaciones");
+assert(nuevo.totalDerechosAdquiridos === nuevo.regalia, "en prueba los derechos adquiridos son la regalía");
+assert(nuevo.totalDesahucio === nuevo.total && nuevo.total === nuevo.regalia, "sin prestaciones el desahucio es la regalía");
+
+const proporcional = calcularLiquidacion({ salarioMensual: 40_000, fechaIngreso: "2026-01-01", hoy: "2026-07-01" });
+assert(
+  proporcional.vacacionesDias > 0 && proporcional.vacacionesDias < PAYROLL_DEFAULTS.vacacionesDiasAnio,
+  "vacaciones proporcionales entre el mínimo de meses y el año"
+);
+assert(
+  proporcional.totalDerechosAdquiridos === roundMoney(proporcional.vacaciones + proporcional.regalia),
+  "derechos adquiridos = vacaciones + regalía"
+);
+assert(
+  proporcional.totalDesahucio ===
+    roundMoney(proporcional.preaviso + proporcional.cesantia + proporcional.vacaciones + proporcional.regalia),
+  "desahucio suma preaviso, cesantía, vacaciones y regalía"
+);
 
 const veterano = calcularLiquidacion({ salarioMensual: 40_000, fechaIngreso: "2024-01-01", hoy: "2026-01-01" });
 assert(veterano.preavisoDias === 28, "más de un año: 28 días de preaviso");
 assert(veterano.cesantia > 0 && veterano.regalia > 0, "cesantía y regalía del veterano");
-assert(veterano.total === roundMoney(veterano.preaviso + veterano.cesantia + veterano.vacaciones + veterano.regalia), "total liquidación");
+assert(veterano.vacacionesDias === PAYROLL_DEFAULTS.vacacionesDiasAnio, "veterano con menos de 5 años: 14 días");
+assert(veterano.total === veterano.totalDesahucio, "total sigue siendo el desahucio");
+assert(veterano.totalDerechosAdquiridos < veterano.totalDesahucio, "renuncia no lleva preaviso ni cesantía");
 
 const vence = vencimientoDe("2026-12-31", "2026-12-16");
 assert(vence.nivel === "15" && vence.dias === 15, "alerta a 15 días");
@@ -93,5 +133,13 @@ assert(cuotaMensualEq(5_000, "mensual") === 5_000, "cuota mensual igual");
 
 assert(RRHH_AGENT_ENDPOINTS.length >= 10, "la API de agentes cubre RRHH y nómina");
 assert(LEGAL_AGENT_ENDPOINTS.length >= 8, "la API de agentes cubre la bóveda legal y los préstamos");
+assert(
+  RRHH_AGENT_ENDPOINTS.some((item) => item.path === "/api/agent/rrhh/empleados/{id}" && /totalDesahucio/.test(item.describe)),
+  "la ficha documenta el desglose de liquidación"
+);
+assert(
+  RRHH_AGENT_ENDPOINTS.some((item) => item.path === "/api/agent/rrhh/parametros" && item.method === "GET" && /topeSfsMensual/.test(item.describe)),
+  "los parámetros documentan los topes TSS separados"
+);
 
 console.log("check-rrhh ok");

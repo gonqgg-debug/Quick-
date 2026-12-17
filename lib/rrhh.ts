@@ -709,6 +709,9 @@ export async function ajustarNomina(id: string, body: Record<string, unknown>): 
           infotepPatronal: toMoney(item.infotepPatronal ?? linea.infotepPatronal),
           otras,
           baseCotizable: 0,
+          baseAfp: 0,
+          baseSfs: 0,
+          baseSrl: 0,
           gravableMensual: 0,
         };
     const { error } = await supabase

@@ -69,10 +69,16 @@ export type PayrollConfig = {
   srlPatronal: number;
   infotepPatronal: number;
   /**
-   * Tope salarial cotizable mensual SFS/AFP (DOP). 0 = sin tope.
-   * Actualizar con el salario cotizable TSS del año.
+   * Tope salarial cotizable mensual de respaldo (DOP). 0 = sin tope.
+   * Se usa solo si falta topeSfsMensual, topeAfpMensual o topeSrlMensual.
    */
   topeCotizableMensual: number;
+  /** Tope cotizable mensual SFS (DOP). 0 = sin tope. */
+  topeSfsMensual: number;
+  /** Tope cotizable mensual AFP (DOP). 0 = sin tope. */
+  topeAfpMensual: number;
+  /** Tope cotizable mensual SRL (DOP). 0 = sin tope. */
+  topeSrlMensual: number;
   isrTramosAnuales: IsrTramoAnual[];
   preaviso: TramoAntiguedad[];
   cesantia: TramoAntiguedad[];
@@ -93,8 +99,11 @@ export const PAYROLL_DEFAULTS: PayrollConfig = {
   sfsPatronal: 0.0709,
   srlPatronal: 0.012,
   infotepPatronal: 0.01,
-  // Placeholder: 10 salarios mínimos aprox. Poner el tope TSS oficial.
+  // Placeholder: 10 salarios mínimos aprox. Poner los topes TSS oficiales.
   topeCotizableMensual: 234_870,
+  topeSfsMensual: 234_870,
+  topeAfpMensual: 234_870,
+  topeSrlMensual: 234_870,
   /**
    * Tramos ISR anuales DGII (escala publicada 2025). El cálculo mensual
    * anualiza el gravable × 12, aplica la tabla y divide entre 12.
@@ -130,6 +139,18 @@ export function roundMoney(value: number): number {
 function asRate(value: unknown, fallback: number): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function topeEspecifico(value: unknown, respaldo: unknown, fallback: number): number {
+  if (value == null || value === "") {
+    return asRate(respaldo, fallback);
+  }
+  return asRate(value, asRate(respaldo, fallback));
+}
+
+export function topeMensualDe(config: PayrollConfig, clave: "sfs" | "afp" | "srl"): number {
+  const valor = clave === "sfs" ? config.topeSfsMensual : clave === "afp" ? config.topeAfpMensual : config.topeSrlMensual;
+  return Number.isFinite(valor) && valor >= 0 ? valor : config.topeCotizableMensual;
 }
 
 function asPositive(value: unknown, fallback: number): number {
@@ -204,6 +225,9 @@ export function mergePayrollConfig(overlay: Partial<PayrollConfig> | null | unde
     srlPatronal: asRate(src.srlPatronal, PAYROLL_DEFAULTS.srlPatronal),
     infotepPatronal: asRate(src.infotepPatronal, PAYROLL_DEFAULTS.infotepPatronal),
     topeCotizableMensual: asRate(src.topeCotizableMensual, PAYROLL_DEFAULTS.topeCotizableMensual),
+    topeSfsMensual: topeEspecifico(src.topeSfsMensual, src.topeCotizableMensual, PAYROLL_DEFAULTS.topeSfsMensual),
+    topeAfpMensual: topeEspecifico(src.topeAfpMensual, src.topeCotizableMensual, PAYROLL_DEFAULTS.topeAfpMensual),
+    topeSrlMensual: topeEspecifico(src.topeSrlMensual, src.topeCotizableMensual, PAYROLL_DEFAULTS.topeSrlMensual),
     isrTramosAnuales: asTramosIsr(src.isrTramosAnuales, PAYROLL_DEFAULTS.isrTramosAnuales),
     preaviso: asTramosAntiguedad(src.preaviso, PAYROLL_DEFAULTS.preaviso),
     cesantia: asTramosAntiguedad(src.cesantia, PAYROLL_DEFAULTS.cesantia),
@@ -282,13 +306,17 @@ export function isrMensual(gravableMensual: number, config: PayrollConfig = PAYR
   return roundMoney(isrAnual(gravableMensual * 12, config) / 12);
 }
 
-export function baseCotizable(ingresosPeriodo: number, fraccion: number, config: PayrollConfig): number {
+export function baseCotizable(
+  ingresosPeriodo: number,
+  fraccion: number,
+  config: PayrollConfig,
+  topeMensual = config.topeCotizableMensual
+): number {
   const bruto = Math.max(0, ingresosPeriodo);
-  if (!(config.topeCotizableMensual > 0)) {
+  if (!(topeMensual > 0)) {
     return roundMoney(bruto);
   }
-  const tope = config.topeCotizableMensual * fraccion;
-  return roundMoney(Math.min(bruto, tope));
+  return roundMoney(Math.min(bruto, topeMensual * fraccion));
 }
 
 export type NominaIngresos = {
@@ -321,6 +349,9 @@ export type NominaCalculo = {
   totalAportesPatronales: number;
   costoEmpresa: number;
   baseCotizable: number;
+  baseAfp: number;
+  baseSfs: number;
+  baseSrl: number;
   gravableMensual: number;
 };
 
@@ -355,9 +386,11 @@ export function calcularNominaLinea(input: {
     otrosIngresos: moneyField(input.ingresos?.otrosIngresos),
   };
   const totalIngresos = totalIngresosDe(ingresos);
-  const cotizable = baseCotizable(totalIngresos, fraccion, config);
-  const afpEmpleado = roundMoney(cotizable * config.afpEmpleado);
-  const sfsEmpleado = roundMoney(cotizable * config.sfsEmpleado);
+  const baseAfp = baseCotizable(totalIngresos, fraccion, config, topeMensualDe(config, "afp"));
+  const baseSfs = baseCotizable(totalIngresos, fraccion, config, topeMensualDe(config, "sfs"));
+  const baseSrl = baseCotizable(totalIngresos, fraccion, config, topeMensualDe(config, "srl"));
+  const afpEmpleado = roundMoney(baseAfp * config.afpEmpleado);
+  const sfsEmpleado = roundMoney(baseSfs * config.sfsEmpleado);
   const tssEmpleado = roundMoney(afpEmpleado + sfsEmpleado);
   const ingresosMensualesEq = fraccion > 0 ? totalIngresos / fraccion : totalIngresos;
   const tssMensualEq = fraccion > 0 ? tssEmpleado / fraccion : tssEmpleado;
@@ -371,9 +404,9 @@ export function calcularNominaLinea(input: {
   const totalDeduccionesEmpleado = roundMoney(
     afpEmpleado + sfsEmpleado + isr + otras.adelantos + otras.prestamos + otras.otrosDescuentos
   );
-  const afpPatronal = roundMoney(cotizable * config.afpPatronal);
-  const sfsPatronal = roundMoney(cotizable * config.sfsPatronal);
-  const srlPatronal = roundMoney(cotizable * config.srlPatronal);
+  const afpPatronal = roundMoney(baseAfp * config.afpPatronal);
+  const sfsPatronal = roundMoney(baseSfs * config.sfsPatronal);
+  const srlPatronal = roundMoney(baseSrl * config.srlPatronal);
   const infotepPatronal = roundMoney(totalIngresos * config.infotepPatronal);
   const totalAportesPatronales = roundMoney(afpPatronal + sfsPatronal + srlPatronal + infotepPatronal);
   const neto = roundMoney(totalIngresos - totalDeduccionesEmpleado);
@@ -392,7 +425,10 @@ export function calcularNominaLinea(input: {
     infotepPatronal,
     totalAportesPatronales,
     costoEmpresa: roundMoney(totalIngresos + totalAportesPatronales),
-    baseCotizable: cotizable,
+    baseCotizable: baseAfp,
+    baseAfp,
+    baseSfs,
+    baseSrl,
     gravableMensual,
   };
 }
@@ -452,6 +488,11 @@ export type LiquidacionEstimada = {
   vacacionesDias: number;
   vacaciones: number;
   regalia: number;
+  /** Preaviso + cesantía + vacaciones + regalía (desahucio / despido sin causa). */
+  totalDesahucio: number;
+  /** Solo vacaciones + regalía (renuncia o salida antes de 3 meses). */
+  totalDerechosAdquiridos: number;
+  /** Alias de totalDesahucio, por compatibilidad. */
   total: number;
 };
 
@@ -484,10 +525,12 @@ export function calcularLiquidacion(input: {
   const preaviso = roundMoney(salarioDiario * preavisoDias);
   const cesantia = roundMoney(salarioDiario * cesantiaDias);
   const vacaciones = roundMoney(salarioDiario * vacacionesDias);
+  const totalDesahucio = roundMoney(preaviso + cesantia + vacaciones + regalia);
+  const totalDerechosAdquiridos = roundMoney(vacaciones + regalia);
   return {
     esEstimado: true,
     aviso:
-      "Estimado referencial con parámetros configurables. No es una liquidación oficial; los contadores ajustan tasas y fórmulas en Parámetros de nómina.",
+      "Estimado referencial con parámetros configurables. No es una liquidación oficial; los contadores ajustan tasas y fórmulas en Parámetros de nómina. Desahucio / despido sin causa suma preaviso, cesantía, vacaciones y regalía. Derechos adquiridos son solo vacaciones y regalía (renuncia o salida antes de 3 meses).",
     antiguedadAnios: roundMoney(anios),
     diasTrabajados: dias,
     salarioDiario: roundMoney(salarioDiario),
@@ -498,7 +541,9 @@ export function calcularLiquidacion(input: {
     vacacionesDias,
     vacaciones,
     regalia,
-    total: roundMoney(preaviso + cesantia + vacaciones + regalia),
+    totalDesahucio,
+    totalDerechosAdquiridos,
+    total: totalDesahucio,
   };
 }
 
@@ -516,6 +561,9 @@ export const PAYROLL_CONFIG_FIELDS = [
   "srlPatronal",
   "infotepPatronal",
   "topeCotizableMensual",
+  "topeSfsMensual",
+  "topeAfpMensual",
+  "topeSrlMensual",
   "isrTramosAnuales",
   "preaviso",
   "cesantia",
