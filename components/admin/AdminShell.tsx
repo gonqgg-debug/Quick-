@@ -24,7 +24,7 @@ type AdminShellProps = {
 
 type OpenState = Record<AdminNavSectionId | AdminNavGroup, boolean>;
 
-const NAV_STORAGE_KEY = "quick-admin-nav-open-v2";
+const NAV_STORAGE_KEY = "quick-admin-nav-open-v3";
 
 function isActivePath(pathname: string, href: string): boolean {
   if (href === "/admin" || href === "/admin/ventas" || href === "/admin/reporte" || href === "/admin/consumo") {
@@ -91,6 +91,9 @@ function sectionForPath(pathname: string): AdminNavSectionId | null {
   ) {
     return "contabilidad";
   }
+  if (pathname.startsWith("/admin/rrhh") || pathname.startsWith("/admin/legal")) {
+    return "equipo";
+  }
   return null;
 }
 
@@ -113,6 +116,7 @@ function defaultOpen(): OpenState {
     consumo: false,
     finanzas: false,
     contabilidad: false,
+    equipo: false,
     caja: false,
     ventas: false,
   };
@@ -877,6 +881,24 @@ function NavGlyph({
           <circle cx="12" cy="12" r="8" />
           <circle cx="12" cy="12" r="4" />
           <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "people":
+      return (
+        <svg {...common}>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="3.2" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a3.2 3.2 0 0 1 0 6.26" />
+        </svg>
+      );
+    case "vault":
+      return (
+        <svg {...common}>
+          <rect x="4" y="4" width="16" height="16" rx="2" />
+          <path d="M8 4v16" />
+          <circle cx="14.5" cy="12" r="1.6" />
+          <path d="M14.5 13.6V16" />
         </svg>
       );
     case "settings":

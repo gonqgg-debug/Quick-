@@ -40,6 +40,7 @@ jobs:
           npx tsx scripts/check-escritura.ts
           npx tsx scripts/check-facturas.ts
           npx tsx scripts/check-agent-api.ts
+          npx tsx scripts/check-rrhh.ts
       - name: Pruebas contra Postgres
         run: npx tsx scripts/check-pos-consumo-db.ts
         env:

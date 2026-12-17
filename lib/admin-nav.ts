@@ -20,7 +20,9 @@ export type AdminNavIcon =
   | "decisions"
   | "exceptions"
   | "close"
-  | "consumo";
+  | "consumo"
+  | "people"
+  | "vault";
 
 export type AdminNavChild = {
   href: string;
@@ -48,7 +50,8 @@ export type AdminNavSectionId =
   | "catalogo"
   | "consumo"
   | "finanzas"
-  | "contabilidad";
+  | "contabilidad"
+  | "equipo";
 
 export type AdminNavSection = {
   id: AdminNavSectionId;
@@ -161,6 +164,11 @@ export const ADMIN_FINANZAS_NAV: AdminNavItem[] = [
   ADMIN_PARAMETROS,
 ];
 
+export const ADMIN_EQUIPO_NAV: AdminNavItem[] = [
+  { href: "/admin/rrhh", label: "RRHH y Nómina", icon: "people", status: "live" },
+  { href: "/admin/legal", label: "Documentos y préstamos", icon: "vault", status: "live" },
+];
+
 /** Agent accounting: fichas, decisions, exceptions, close, and Robert's reports. */
 export const ADMIN_CONTABILIDAD_NAV: AdminNavItem[] = [
   { href: "/admin/decisiones", label: "Decisiones", icon: "decisions", status: "live" },
@@ -181,6 +189,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
   ...ADMIN_CONSUMO_NAV,
   ...ADMIN_FINANZAS_NAV,
   ...ADMIN_CONTABILIDAD_NAV,
+  ...ADMIN_EQUIPO_NAV,
 ];
 
 export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
@@ -191,4 +200,5 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
   { id: "consumo", label: "Analítica", items: ADMIN_CONSUMO_NAV },
   { id: "finanzas", label: "Finanzas", items: ADMIN_FINANZAS_NAV },
   { id: "contabilidad", label: "Contabilidad", items: ADMIN_CONTABILIDAD_NAV },
+  { id: "equipo", label: "Equipo", items: ADMIN_EQUIPO_NAV },
 ];
