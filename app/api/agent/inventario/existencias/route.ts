@@ -12,12 +12,14 @@ export async function GET(request: NextRequest) {
   }
   try {
     const params = request.nextUrl.searchParams;
-    const existencias = await listarExistencias({
+    const { existencias, nextCursor } = await listarExistencias({
       q: params.get("q") ?? "",
       proveedorId: params.get("proveedorId") ?? "",
       bajoMinimo: params.get("bajoMinimo") === "true",
+      cursor: params.get("cursor"),
+      limit: params.get("limit"),
     });
-    return NextResponse.json({ existencias });
+    return NextResponse.json({ existencias, nextCursor });
   } catch (error) {
     return responderFicha(error, "No pudimos leer las existencias", "[agent] existencias");
   }

@@ -1,3 +1,4 @@
+import { tipoTurnoDeFila } from "@/lib/admin-caja-shared";
 import { parseCompraMedio } from "@/lib/admin-compras-shared";
 import { isUuid } from "@/lib/facturas-shared";
 import { isDayKey, todayDayKey, diffDayKeys } from "@/lib/local-day";
@@ -95,13 +96,15 @@ export async function listAgentCompras(range: AgentRange) {
 
 export async function listAgentCaja(range: AgentRange) {
   const supabase = getSupabaseAdminClient();
-  const [turnosResult, ledgerResult] = await Promise.all([
+  const [turnosConTipo, ledgerResult] = await Promise.all([
     supabase
       .from("caja_turnos")
-      .select("id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas")
+      .select("id, fecha, turno, tipo, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas")
       .gte("fecha", range.from)
       .lte("fecha", range.to)
       .order("fecha", { ascending: true })
+      .order("turno", { ascending: true })
+      .order("tipo", { ascending: true })
       .limit(500),
     supabase
       .from("caja_ledger")
@@ -111,8 +114,24 @@ export async function listAgentCaja(range: AgentRange) {
       .order("fecha", { ascending: true })
       .limit(1000),
   ]);
-  if (turnosResult.error) {
-    throw turnosResult.error;
+  let turnosRows: Record<string, unknown>[] | null = null;
+  if (turnosConTipo.error && /tipo|schema cache|does not exist/i.test(turnosConTipo.error.message ?? "")) {
+    const turnosBase = await supabase
+      .from("caja_turnos")
+      .select("id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas")
+      .gte("fecha", range.from)
+      .lte("fecha", range.to)
+      .order("fecha", { ascending: true })
+      .order("turno", { ascending: true })
+      .limit(500);
+    if (turnosBase.error) {
+      throw turnosBase.error;
+    }
+    turnosRows = (turnosBase.data ?? []) as Record<string, unknown>[];
+  } else if (turnosConTipo.error) {
+    throw turnosConTipo.error;
+  } else {
+    turnosRows = (turnosConTipo.data ?? []) as Record<string, unknown>[];
   }
   if (ledgerResult.error) {
     throw ledgerResult.error;
@@ -120,10 +139,11 @@ export async function listAgentCaja(range: AgentRange) {
   return {
     desde: range.from,
     hasta: range.to,
-    turnos: (turnosResult.data ?? []).map((row) => ({
+    turnos: turnosRows.map((row) => ({
       id: String(row.id),
       fecha: String(row.fecha).slice(0, 10),
       turno: String(row.turno),
+      tipo: tipoTurnoDeFila(row),
       sistemaTarjeta: toMoney(row.sistema_tarjeta),
       sistemaEfectivo: toMoney(row.sistema_efectivo),
       reportadoTarjeta: toMoney(row.reportado_tarjeta),

@@ -1136,13 +1136,19 @@ export const FICHAS_AGENT_ENDPOINTS = [
     method: "GET",
     path: "/api/agent/inventario/conteos/{id}",
     describe:
-      "Un conteo con el preview de las diferencias contra el stock teórico a esa hora. No lo aplica. Las líneas sin anaquel o sin depósito salen como pendientes.",
+      "Un conteo con el preview de las diferencias contra el stock teórico a esa hora y las líneas (id, productoId, ubicacion, cantidad, fotoId, contadoPor). No lo aplica. Las líneas sin anaquel o sin depósito salen como pendientes.",
   },
   {
     method: "POST",
     path: "/api/agent/inventario/conteos/{id}/lineas",
     describe:
       "Rodrigo o Iris registran una línea: productoId y ubicacion (anaquel, deposito, almacen, gondola o nevera). En anaquel y depósito la cantidad puede ir null (no se contó) o 0 (se contó y no hay). También vale cantidad en unidades, o cajas con presentacionId más sueltas. fotoId o fotoBase64 son opcionales. contadoPor es quién contó. La misma ubicación del mismo producto se actualiza, no se duplica. Iris queda como actor iris.",
+  },
+  {
+    method: "DELETE",
+    path: "/api/agent/inventario/conteos/{id}/lineas/{lineaId}/foto",
+    describe:
+      "Rodrigo o Iris borran la foto mal subida de una línea de conteo. Quita fotoId de esa línea y borra el archivo si ninguna otra línea lo usa. No toca el resto de la línea ni el stock.",
   },
   {
     method: "POST",
@@ -1152,15 +1158,15 @@ export const FICHAS_AGENT_ENDPOINTS = [
   },
   {
     method: "GET",
-    path: "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true",
+    path: "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true&limit=&cursor=",
     describe:
-      "Existencia actual en unidades de venta, que es la suma de los movimientos. Trae la fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin movimientos, la existencia es null.",
+      "Existencia actual en unidades de venta, que es la suma de los movimientos. Trae la fecha del último conteo y los movimientos desde ese conteo. bajoMinimo=true deja los que están bajo su mínimo. Sin movimientos, la existencia es null. Página de 200 por defecto, orden nombre e id. limit (máximo 200) y cursor (offset en texto, igual que catalogos-externos) para seguir; nextCursor es null al terminar. Sin cursor se comporta como antes.",
   },
   {
     method: "GET",
-    path: "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo=",
+    path: "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo=&limit=&cursor=",
     describe:
-      "Historial de movimientos: conteo, ajuste, recepcion, venta, merma, consumoInterno y devolucion. producto o productoId filtra un producto. tipo filtra uno. desde y hasta son YYYY-MM-DD. Cada uno trae fecha, origen, actor y nota. La existencia es la suma de estas cantidades.",
+      "Historial de movimientos: conteo, ajuste, recepcion, venta, merma, consumoInterno y devolucion. producto o productoId filtra un producto. tipo filtra uno. desde y hasta son YYYY-MM-DD. Cada uno trae fecha, origen, actor y nota. La existencia es la suma de estas cantidades. Página de 500 por defecto, orden ocurrido_en e id descendente. limit (máximo 500) y cursor (offset en texto) para seguir; nextCursor es null al terminar. Sin cursor se comporta como antes.",
   },
   {
     method: "GET",

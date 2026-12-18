@@ -29,6 +29,7 @@ import {
   unidadesContadas,
   unidadesDePedido,
 } from "../lib/fichas-shared";
+import { notasProveedorDeFila, parseProveedorInput } from "../lib/admin-compras";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -55,9 +56,10 @@ const rutas = [
   ["DELETE", "/api/agent/proveedores/{id}/contactos/{contactoId}"],
   ["POST", "/api/agent/inventario/conteos"],
   ["POST", "/api/agent/inventario/conteos/{id}/lineas"],
+  ["DELETE", "/api/agent/inventario/conteos/{id}/lineas/{lineaId}/foto"],
   ["POST", "/api/agent/inventario/conteos/{id}/cerrar"],
-  ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true"],
-  ["GET", "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo="],
+  ["GET", "/api/agent/inventario/existencias?q=&proveedorId=&bajoMinimo=true&limit=&cursor="],
+  ["GET", "/api/agent/inventario/movimientos?producto=&desde=&hasta=&tipo=&limit=&cursor="],
   ["GET", "/api/agent/inventario/pendientes"],
   ["POST", "/api/agent/inventario/movimientos"],
   ["GET", "/api/agent/pedidos/sugerido?proveedorId=&fecha="],
@@ -105,6 +107,13 @@ try {
   notasLargas = error instanceof FichaError && error.status === 400;
 }
 assert(notasLargas, "notas de más de 8000 responden 400");
+const notasLargasOk = parseProveedorInput({ nombre: "Bepensa", notas: "n".repeat(NOTAS_PROVEEDOR_MAX) });
+assert(notasLargasOk.ok, "el alta de proveedor acepta 8000 de notas");
+assert(notasLargasOk.ok && notasLargasOk.data.notas?.length === NOTAS_PROVEEDOR_MAX, "el alta guarda las 8000");
+const notasRechazo = parseProveedorInput({ nombre: "Bepensa", notas: "n".repeat(NOTAS_PROVEEDOR_MAX + 1) });
+assert(!notasRechazo.ok, "el alta no recorta notas de más de 8000");
+assert(!notasRechazo.ok && /8000/.test(notasRechazo.message), "el alta de notas largas responde 400");
+assert(notasProveedorDeFila("x".repeat(600))?.length === 600, "la lectura de notas no las corta en 500");
 
 const parcial = parseFichaProducto({ notas: "nevera", formaVenta: "unidad" });
 assert(parcial.patch.notas === "nevera" && parcial.patch.formaVenta === "unidad" && !("contenido" in parcial.patch) && !("precio" in parcial.patch), "el PATCH solo toca los campos enviados");

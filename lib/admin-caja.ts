@@ -10,17 +10,21 @@ import {
   isCajaLedgerTipo,
   isCajaMoneda,
   isCajaTurnoPeriodo,
+  isCajaTurnoTipo,
+  tipoTurnoDeFila,
+  tipoTurnoDeNotas,
   type Caja,
   type CajaLedgerItem,
   type CajaLedgerTipo,
   type CajaMoneda,
   type CajaTurnoListItem,
+  type CajaTurnoTipo,
 } from "@/lib/admin-caja-shared";
 
 const LIST_MAX = 500;
 const TEXT_MAX = 500;
 const TURNO_SELECT =
-  "id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas, cajero, anulado";
+  "id, fecha, turno, tipo, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas, cajero, anulado";
 const TURNO_SELECT_BASE =
   "id, fecha, turno, sistema_tarjeta, sistema_efectivo, reportado_tarjeta, reportado_efectivo, reportado_usd, verificado, notas";
 const LEDGER_SELECT = "id, fecha, caja, moneda, tipo, monto, concepto, referencia, compra_id, caja_contraparte";
@@ -76,6 +80,7 @@ function mapTurno(row: TurnoRow): CajaTurnoListItem | null {
     id,
     fecha,
     turno,
+    tipo: tipoTurnoDeFila(row),
     cajero: trimText(row.cajero, TEXT_MAX) || null,
     ...amounts,
     anulado: row.anulado === true,
@@ -110,21 +115,24 @@ function mapLedger(row: LedgerRow): CajaLedgerItem | null {
 
 export async function listCajaTurnos(fecha?: string | null): Promise<CajaTurnoListItem[]> {
   const supabase = getSupabaseAdminClient();
-  const armar = (campos: string) => {
+  const armar = (campos: string, conTipo: boolean) => {
     let query = supabase
       .from("caja_turnos")
       .select(campos)
       .order("fecha", { ascending: false })
-      .order("turno", { ascending: false })
-      .limit(LIST_MAX);
+      .order("turno", { ascending: false });
+    if (conTipo) {
+      query = query.order("tipo", { ascending: true });
+    }
+    query = query.limit(LIST_MAX);
     if (fecha && isDayKey(fecha)) {
       query = query.eq("fecha", fecha);
     }
     return query;
   };
-  let { data, error } = await armar(TURNO_SELECT);
+  let { data, error } = await armar(TURNO_SELECT, true);
   if (error && columnaFalta(error)) {
-    ({ data, error } = await armar(TURNO_SELECT_BASE));
+    ({ data, error } = await armar(TURNO_SELECT_BASE, false));
   }
   if (error) {
     throw error;
@@ -138,6 +146,7 @@ export async function listCajaTurnos(fecha?: string | null): Promise<CajaTurnoLi
 type CajaTurnoBody = {
   fecha?: unknown;
   turno?: unknown;
+  tipo?: unknown;
   cajero?: unknown;
   sistemaTarjeta?: unknown;
   sistemaEfectivo?: unknown;
@@ -153,6 +162,28 @@ type CajaTurnoBody = {
   anulado?: unknown;
   notas?: unknown;
 };
+
+function hasOwn(body: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(body, key);
+}
+
+function hasAny(body: Record<string, unknown>, keys: string[]): boolean {
+  return keys.some((key) => hasOwn(body, key));
+}
+
+export function leerTipoTurnoCaja(body: Record<string, unknown>, opciones?: { inferirDeNotas?: boolean }): CajaTurnoTipo {
+  const raw = typeof body.tipo === "string" ? body.tipo.trim().toLowerCase() : "";
+  if (isCajaTurnoTipo(raw)) {
+    return raw;
+  }
+  if (raw) {
+    throw new Error("El tipo tiene que ser pos o disashop");
+  }
+  if (opciones?.inferirDeNotas) {
+    return tipoTurnoDeNotas(body.notas);
+  }
+  return "pos";
+}
 
 function columnaFalta(error: { message?: string } | null | undefined): boolean {
   return Boolean(error?.message && /schema cache|column|does not exist/i.test(error.message));
@@ -177,6 +208,7 @@ function cajaTurnoPayload(body: CajaTurnoBody, opciones?: { hasta?: string }) {
   return {
     fecha,
     turno,
+    tipo: leerTipoTurnoCaja(body, { inferirDeNotas: true }),
     cajero: trimText(body.cajero, TEXT_MAX) || null,
     sistema_tarjeta: parseAmount(body.sistemaTarjeta, 0),
     sistema_efectivo: parseAmount(body.sistemaEfectivo ?? body.apertura, 0),
@@ -188,9 +220,60 @@ function cajaTurnoPayload(body: CajaTurnoBody, opciones?: { hasta?: string }) {
   };
 }
 
+/** PATCH estricto: solo escribe las claves presentes en el body. */
+export function cajaTurnoPatchPayload(body: CajaTurnoBody, opciones?: { hasta?: string }): Record<string, unknown> {
+  const rec = body as Record<string, unknown>;
+  const payload: Record<string, unknown> = {};
+  if (hasOwn(rec, "fecha")) {
+    const fechaRaw = typeof body.fecha === "string" ? body.fecha.trim() : "";
+    const hasta = opciones?.hasta ?? yesterdayDayKey();
+    if (!isDayKey(fechaRaw) || fechaRaw > hasta) {
+      throw new Error("La fecha no es válida");
+    }
+    payload.fecha = fechaRaw;
+  }
+  if (hasOwn(rec, "turno")) {
+    if (!isCajaTurnoPeriodo(body.turno)) {
+      throw new Error("El turno tiene que ser AM o PM");
+    }
+    payload.turno = body.turno;
+  }
+  if (hasOwn(rec, "tipo")) {
+    payload.tipo = leerTipoTurnoCaja(rec);
+  }
+  if (hasOwn(rec, "cajero")) {
+    payload.cajero = trimText(body.cajero, TEXT_MAX) || null;
+  }
+  if (hasAny(rec, ["sistemaTarjeta"])) {
+    payload.sistema_tarjeta = parseAmount(body.sistemaTarjeta, 0);
+  }
+  if (hasAny(rec, ["sistemaEfectivo", "apertura"])) {
+    payload.sistema_efectivo = parseAmount(body.sistemaEfectivo ?? body.apertura, 0);
+  }
+  if (hasAny(rec, ["reportadoTarjeta", "tarjeta"])) {
+    payload.reportado_tarjeta = parseAmount(body.reportadoTarjeta ?? body.tarjeta, 0);
+  }
+  if (hasAny(rec, ["reportadoEfectivo", "efectivo", "cierre"])) {
+    payload.reportado_efectivo = parseAmount(body.reportadoEfectivo ?? body.efectivo ?? body.cierre, 0);
+  }
+  if (hasAny(rec, ["reportadoUsd", "usd"])) {
+    payload.reportado_usd = parseAmount(body.reportadoUsd ?? body.usd, 0);
+  }
+  if (hasOwn(rec, "verificado")) {
+    payload.verificado = Boolean(body.verificado);
+  }
+  if (hasOwn(rec, "notas")) {
+    payload.notas = trimText(body.notas, TEXT_MAX) || null;
+  }
+  if (!Object.keys(payload).length) {
+    throw new Error("Manda al menos un campo para actualizar");
+  }
+  return payload;
+}
+
 function throwCajaTurnoWriteError(error: { code?: string; message?: string }): never {
   if (error.code === "23505") {
-    throw new Error("Ya hay un cierre para esa fecha y turno");
+    throw new Error("Ya hay un cierre de ese tipo para esa fecha y turno");
   }
   throw error instanceof Error ? error : new Error(error.message || "No pudimos guardar el turno");
 }
@@ -207,7 +290,7 @@ async function insertarTurno(payload: Record<string, unknown>) {
   const supabase = getSupabaseAdminClient();
   const completo = await supabase.from("caja_turnos").insert(payload).select(TURNO_SELECT).single();
   if (completo.error && columnaFalta(completo.error)) {
-    return supabase.from("caja_turnos").insert(sinColumnas(payload, ["cajero", "anulado"])).select(TURNO_SELECT_BASE).single();
+    return supabase.from("caja_turnos").insert(sinColumnas(payload, ["cajero", "anulado", "tipo"])).select(TURNO_SELECT_BASE).single();
   }
   return completo;
 }
@@ -218,7 +301,7 @@ async function actualizarTurnoRow(id: string, payload: Record<string, unknown>) 
   if (completo.error && columnaFalta(completo.error)) {
     return supabase
       .from("caja_turnos")
-      .update(sinColumnas(payload, ["cajero", "anulado", "anulado_en", "anulado_por", "anulado_motivo"]))
+      .update(sinColumnas(payload, ["cajero", "anulado", "anulado_en", "anulado_por", "anulado_motivo", "tipo"]))
       .eq("id", id)
       .select(TURNO_SELECT_BASE)
       .maybeSingle();
@@ -242,7 +325,7 @@ export async function updateCajaTurno(id: string, body: CajaTurnoBody, opciones?
   if (!turnoId) {
     throw new Error("No encontramos el turno");
   }
-  const payload = cajaTurnoPayload(body, opciones);
+  const payload = cajaTurnoPatchPayload(body, opciones);
   const { data, error } = await actualizarTurnoRow(turnoId, payload);
   if (error) {
     throwCajaTurnoWriteError(error);

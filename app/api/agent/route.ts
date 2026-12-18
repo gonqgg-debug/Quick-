@@ -56,9 +56,9 @@ export async function GET(request: NextRequest) {
       { method: "GET", path: "/api/agent/compras/{id}", describe: "Una compra, con medio de pago, movimiento y el historial de quién cambió qué." },
       { method: "PATCH", path: "/api/agent/compras/{id}", describe: "Rodrigo corrige monto, ncf, rnc, fecha o proveedor (proveedorId o proveedorNombre). Para marcarla pagada manda pagado true, medio (caja chica, caja fuerte o transferencia), pagadoEn y ledgerId (salida de caja) o movimientoId (débito del banco). Queda quién cambió cada campo." },
       { method: "GET", path: "/api/agent/compras/{id}/captura", describe: "Descarga la captura de esa factura" },
-      { method: "GET", path: "/api/agent/proveedores?q=", describe: "Proveedores con RNC, empaques, calendario y contactos. q busca por nombre o RNC. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip." },
-      { method: "POST", path: "/api/agent/proveedores", describe: "Rodrigo crea un proveedor sin pasar por el panel. JSON: nombre, rnc, tieneCredito, diasCredito, formaPago (efectivo, transferencia o mixto) y notas." },
-      { method: "GET", path: "/api/agent/caja?fecha=YYYY-MM-DD", describe: "Turnos y ledger del rango" },
+      { method: "GET", path: "/api/agent/proveedores?q=", describe: "Proveedores con RNC, empaques, calendario, contactos y notas completas (máximo 8000). q busca por nombre o RNC. El teléfono y el WhatsApp de un contacto solo los ven Rodrigo y Phillip." },
+      { method: "POST", path: "/api/agent/proveedores", describe: "Rodrigo crea un proveedor sin pasar por el panel. JSON: nombre, rnc, tieneCredito, diasCredito, formaPago (efectivo, transferencia o mixto) y notas (máximo 8000; si pasan, 400)." },
+      { method: "GET", path: "/api/agent/caja?fecha=YYYY-MM-DD", describe: "Turnos y ledger del rango. Cada turno trae tipo (pos o disashop). reportadoEfectivo es el efectivo total en RD$, con el USD incluido a tasaUsdDop; reportadoUsd va aparte." },
       { method: "GET", path: "/api/agent/catalogo?cursor=&q=", describe: "Productos de a 100. Cada uno trae tasaItbis y tasa_itbis (0, 16 o 18; el precio ya incluye ese ITBIS). stock es la existencia en unidades de venta si ya hubo conteo o ajuste; si no, es null. La ficha completa está en GET /api/agent/catalogo/{id-o-codigoOdoo}." },
       {
         method: "POST",

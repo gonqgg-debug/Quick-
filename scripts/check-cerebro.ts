@@ -70,7 +70,7 @@ const mp3 = sniffProveedorArchivo(Uint8Array.from([0x49, 0x44, 0x33, 0x04, 0x00]
 assert(mp3 === "audio/mpeg", "un MP3 se reconoce");
 
 const rutasCatalogo = [
-  ["GET", "/api/agent/catalogos-externos?q=&proveedorId=&activo=&cursor="],
+  ["GET", "/api/agent/catalogos-externos?q=&proveedorId=&activo=&sinProducto=&cursor="],
   ["GET", "/api/agent/proveedores/{id}/catalogo-externo?q=&cursor="],
   ["POST", "/api/agent/proveedores/{id}/catalogo-externo"],
   ["GET", "/api/agent/proveedores/{id}/archivos"],
@@ -83,6 +83,8 @@ for (const [method, path] of rutasCatalogo) {
     `${method} ${path} en el índice`
   );
 }
+const catalogoGlobal = CATALOGO_EXTERNO_AGENT_ENDPOINTS.find((item) => item.path.includes("catalogos-externos"));
+assert(catalogoGlobal && /sinProducto/i.test(catalogoGlobal.describe) && /desempate por id/i.test(catalogoGlobal.describe), "el catálogo externo documenta sinProducto y el desempate por id");
 
 const rutasHechos = [
   ["GET", "/api/agent/hechos-negocio?producto=&proveedor=&sujetoTipo=&q=&activo="],
@@ -104,6 +106,10 @@ assert(
   RRHH_AGENT_ENDPOINTS.every((item) => /Rodrigo/i.test(item.describe)) && LEGAL_AGENT_ENDPOINTS.every((item) => /Rodrigo/i.test(item.describe)),
   "RRHH y legal documentan a Rodrigo"
 );
+
+const sqlTipo = readFileSync("supabase/migrations/20261218010000_caja_turnos_tipo.sql", "utf8");
+assert(sqlTipo.includes("idx_caja_turnos_fecha_turno_tipo"), "migración de tipo de turno");
+assert(sqlTipo.includes("disashop"), "backfill Disashop desde notas");
 
 const sql = readFileSync("supabase/migrations/20261217020000_catalogo_externo_hechos.sql", "utf8");
 for (const table of ["catalogo_externo_proveedor", "archivos_proveedor", "hechos_negocio"]) {

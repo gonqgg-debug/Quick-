@@ -5,12 +5,14 @@ import type { Caja, CajaMoneda, CajaVarianzas } from "@/lib/caja";
 export type { Caja, CajaMoneda } from "@/lib/caja";
 
 export type CajaTurnoPeriodo = "AM" | "PM";
+export type CajaTurnoTipo = "pos" | "disashop";
 export type CajaLedgerTipo = "Entrada" | "Salida";
 
 export type CajaTurnoListItem = {
   id: string;
   fecha: string;
   turno: CajaTurnoPeriodo;
+  tipo: CajaTurnoTipo;
   cajero: string | null;
   sistemaTarjeta: number;
   sistemaEfectivo: number;
@@ -68,6 +70,18 @@ export function isCajaMoneda(value: unknown): value is CajaMoneda {
 
 export function isCajaTurnoPeriodo(value: unknown): value is CajaTurnoPeriodo {
   return value === "AM" || value === "PM";
+}
+
+export function isCajaTurnoTipo(value: unknown): value is CajaTurnoTipo {
+  return value === "pos" || value === "disashop";
+}
+
+export function tipoTurnoDeNotas(notas: unknown): CajaTurnoTipo {
+  return typeof notas === "string" && /disashop/i.test(notas) ? "disashop" : "pos";
+}
+
+export function tipoTurnoDeFila(row: { tipo?: unknown; notas?: unknown }): CajaTurnoTipo {
+  return isCajaTurnoTipo(row.tipo) ? row.tipo : tipoTurnoDeNotas(row.notas);
 }
 
 export function isCajaLedgerTipo(value: unknown): value is CajaLedgerTipo {
