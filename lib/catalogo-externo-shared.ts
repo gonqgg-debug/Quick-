@@ -54,9 +54,9 @@ export type ClaveCatalogoExterno =
 export const CATALOGO_EXTERNO_AGENT_ENDPOINTS = [
   {
     method: "GET",
-    path: "/api/agent/catalogos-externos?q=&proveedorId=&activo=&cursor=",
+    path: "/api/agent/catalogos-externos?q=&proveedorId=&activo=&sinProducto=&cursor=",
     describe:
-      "Busca el catálogo externo de todos los proveedores a la vez por código, nombre o presentación, sin distinguir mayúsculas. Página de 50 con cursor, ordenado por relevancia si hay q y si no por nombre. Filtra por proveedorId y activo. Cada ítem trae id, proveedorId, proveedorNombre, codigoProveedor, nombre, presentacion, precioLista, unidad, productoId, archivoFuente, activo y updatedAt. Cualquier token de agente lee. No es el catálogo de la tienda.",
+      "Busca el catálogo externo de todos los proveedores a la vez por código, nombre o presentación, sin distinguir mayúsculas. Página de 50 con cursor (offset en texto). Orden: relevancia si hay q, si no nombre_norm, y siempre desempate por id para no repetir ni saltar filas. Filtra por proveedorId, activo y sinProducto=true (o vinculado=false) para ítems sin productoId. Cada ítem trae id, proveedorId, proveedorNombre, codigoProveedor, nombre, presentacion, precioLista, unidad, productoId, archivoFuente, activo y updatedAt. Cualquier token de agente lee. No es el catálogo de la tienda.",
   },
   {
     method: "GET",

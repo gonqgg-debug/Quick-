@@ -12,13 +12,15 @@ export async function GET(request: NextRequest) {
   }
   try {
     const params = request.nextUrl.searchParams;
-    const movimientos = await listarMovimientos({
+    const { movimientos, nextCursor } = await listarMovimientos({
       productoId: params.get("producto") || params.get("productoId") || "",
       desde: params.get("desde") ?? "",
       hasta: params.get("hasta") ?? "",
       tipo: params.get("tipo") ?? "",
+      cursor: params.get("cursor"),
+      limit: params.get("limit"),
     });
-    return NextResponse.json({ movimientos });
+    return NextResponse.json({ movimientos, nextCursor });
   } catch (error) {
     return responderFicha(error, "No pudimos leer los movimientos", "[agent] movimientos");
   }

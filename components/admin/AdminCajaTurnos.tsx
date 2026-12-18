@@ -9,6 +9,7 @@ import {
   isNearZero,
   type CajaTurnoListItem,
   type CajaTurnoPeriodo,
+  type CajaTurnoTipo,
 } from "@/lib/admin-caja-shared";
 import { formatDayKey, yesterdayDayKey } from "@/lib/local-day";
 import { formatPrice, parsePrice, toMoney } from "@/lib/money";
@@ -133,6 +134,7 @@ export function AdminCajaTurnos() {
           <DataTableHead>
             <DataTableTh>Fecha</DataTableTh>
             <DataTableTh>Turno</DataTableTh>
+            <DataTableTh>Tipo</DataTableTh>
             <DataTableTh numeric>Sist. tarjeta</DataTableTh>
             <DataTableTh numeric>Sist. efectivo</DataTableTh>
             <DataTableTh numeric>Rep. tarjeta</DataTableTh>
@@ -152,6 +154,7 @@ export function AdminCajaTurnos() {
               <DataTableRow key={turno.id}>
                 <DataTableCell className="whitespace-nowrap font-semibold">{formatDayKey(turno.fecha)}</DataTableCell>
                 <DataTableCell className="font-semibold">{turno.turno}</DataTableCell>
+                <DataTableCell className="capitalize">{turno.tipo === "disashop" ? "Disashop" : "POS"}</DataTableCell>
                 <DataTableCell numeric>{formatPrice(turno.sistemaTarjeta)}</DataTableCell>
                 <DataTableCell numeric>{formatPrice(turno.sistemaEfectivo)}</DataTableCell>
                 <DataTableCell numeric>{formatPrice(turno.reportadoTarjeta)}</DataTableCell>
@@ -233,6 +236,7 @@ function TurnoModal({
   const isNew = !existing;
   const [fecha, setFecha] = useState(existing?.fecha ?? yesterdayDayKey());
   const [turno, setTurno] = useState<CajaTurnoPeriodo>(existing?.turno ?? defaultTurnoPeriodo());
+  const [tipo, setTipo] = useState<CajaTurnoTipo>(existing?.tipo ?? "pos");
   const [sistemaTarjeta, setSistemaTarjeta] = useState(existing ? amountDraft(existing.sistemaTarjeta) : "");
   const [sistemaEfectivo, setSistemaEfectivo] = useState(existing ? amountDraft(existing.sistemaEfectivo) : "");
   const [reportadoTarjeta, setReportadoTarjeta] = useState(existing ? amountDraft(existing.reportadoTarjeta) : "");
@@ -270,6 +274,7 @@ function TurnoModal({
         body: JSON.stringify({
           fecha,
           turno,
+          tipo,
           sistemaTarjeta,
           sistemaEfectivo,
           reportadoTarjeta,
@@ -333,6 +338,13 @@ function TurnoModal({
             <AdminSelect value={turno} onChange={(event) => setTurno(event.target.value as CajaTurnoPeriodo)}>
               <option value="AM">AM</option>
               <option value="PM">PM</option>
+            </AdminSelect>
+          </label>
+          <label className={adminLabelClass}>
+            Tipo
+            <AdminSelect value={tipo} onChange={(event) => setTipo(event.target.value as CajaTurnoTipo)}>
+              <option value="pos">POS</option>
+              <option value="disashop">Disashop</option>
             </AdminSelect>
           </label>
         </div>

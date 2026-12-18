@@ -30,12 +30,13 @@ export const ESCRITURA_AGENT_ENDPOINTS = [
     method: "POST",
     path: "/api/agent/caja/turnos",
     describe:
-      "Rodrigo abre o cierra un turno. JSON: fecha, turno (AM o PM), cajero, reportadoEfectivo, reportadoTarjeta, reportadoUsd, sistemaEfectivo, sistemaTarjeta, notas. Sensible: aprobadoPor gonzalo y motivo.",
+      "Rodrigo abre o cierra un turno. JSON: fecha, turno (AM o PM), tipo (pos o disashop; default pos), cajero, reportadoEfectivo, reportadoTarjeta, reportadoUsd, sistemaEfectivo, sistemaTarjeta, notas. tipo=disashop es el cierre de Disashop; puede coexistir con el POS del mismo día y turno. Si tipo no viene y notas trae Disashop, se guarda como disashop para no romper envíos viejos. reportadoEfectivo es el efectivo total en RD$, incluyendo el USD convertido a tasaUsdDop: no restes el USD antes de mandarlo. reportadoUsd va aparte en dólares. El neto DOP es reportadoEfectivo - reportadoUsd * tasaUsdDop. Sensible: aprobadoPor gonzalo y motivo.",
   },
   {
     method: "PATCH",
     path: "/api/agent/caja/turnos/{id}",
-    describe: "Rodrigo corrige un turno o lo anula (anulado true). Sensible: aprobadoPor gonzalo y motivo.",
+    describe:
+      "Rodrigo corrige un turno o lo anula (anulado true). PATCH parcial: solo cambia los campos presentes en el JSON; los omitidos se conservan. tipo es pos o disashop. reportadoEfectivo es el efectivo total en RD$ (DOP + USD convertido a tasaUsdDop); si hay dólares manda también reportadoUsd. No mandes el efectivo DOP ya descontado del USD. Sensible: aprobadoPor gonzalo y motivo.",
   },
   {
     method: "POST",

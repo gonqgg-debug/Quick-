@@ -14,6 +14,10 @@ function parseActivo(value: string | null): boolean | null {
   return null;
 }
 
+function parseSinProducto(search: URLSearchParams): boolean {
+  return search.get("sinProducto") === "true" || search.get("vinculado") === "false";
+}
+
 export async function GET(request: NextRequest) {
   const denied = await requireLecturaAgente(request);
   if (denied) {
@@ -25,6 +29,7 @@ export async function GET(request: NextRequest) {
       q: search.get("q"),
       proveedorId: search.get("proveedorId") ?? search.get("proveedor"),
       activo: parseActivo(search.get("activo")),
+      sinProducto: parseSinProducto(search),
       cursor: search.get("cursor"),
     });
     return NextResponse.json(result);

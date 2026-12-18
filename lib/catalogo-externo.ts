@@ -191,6 +191,7 @@ export async function listarCatalogoExterno(
     .select(ITEM_SELECT)
     .eq("proveedor_id", proveedorId)
     .order("nombre_norm")
+    .order("id")
     .range(offset, offset + CATALOGO_EXTERNO_PAGE);
   const q = sanearBusquedaCatalogo(filtro.q);
   if (q) {
@@ -216,6 +217,7 @@ export async function buscarCatalogosExternos(filtro: {
   q?: string | null;
   proveedorId?: string | null;
   activo?: boolean | null;
+  sinProducto?: boolean | null;
   cursor?: string | null;
 }): Promise<{ items: ItemCatalogoExternoGlobal[]; nextCursor: string | null }> {
   const proveedorId = (filtro.proveedorId ?? "").trim();
@@ -234,11 +236,14 @@ export async function buscarCatalogosExternos(filtro: {
   } else if (filtro.activo === false) {
     query = query.eq("activo", false);
   }
+  if (filtro.sinProducto) {
+    query = query.is("producto_id", null);
+  }
   if (q) {
     query = query.or(`nombre.ilike.%${q}%,presentacion.ilike.%${q}%,codigo_proveedor.ilike.%${q}%`);
-    query = query.order("nombre_norm").range(0, CATALOGO_EXTERNO_GLOBAL_SCAN - 1);
+    query = query.order("nombre_norm").order("id").range(0, CATALOGO_EXTERNO_GLOBAL_SCAN - 1);
   } else {
-    query = query.order("nombre_norm").range(offset, offset + CATALOGO_EXTERNO_PAGE);
+    query = query.order("nombre_norm").order("id").range(offset, offset + CATALOGO_EXTERNO_PAGE);
   }
   const { data, error } = await query;
   if (error) {
@@ -255,7 +260,11 @@ export async function buscarCatalogosExternos(filtro: {
         if (right.score !== left.score) {
           return right.score - left.score;
         }
-        return left.item.nombre.localeCompare(right.item.nombre, "es");
+        const byName = left.item.nombre.localeCompare(right.item.nombre, "es");
+        if (byName !== 0) {
+          return byName;
+        }
+        return left.item.id.localeCompare(right.item.id);
       })
       .map((entry) => entry.item);
     const page = rows.slice(offset, offset + CATALOGO_EXTERNO_PAGE + 1);

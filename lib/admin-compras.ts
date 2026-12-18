@@ -22,11 +22,11 @@ import {
   type ComprasList,
   type Proveedor,
 } from "@/lib/admin-compras-shared";
+import { FichaError, leerNotasProveedor } from "@/lib/fichas-shared";
 
 export type { Compra, ComprasList, Proveedor } from "@/lib/admin-compras-shared";
 
 const NOMBRE_MAX = 120;
-const NOTAS_MAX = 500;
 const LIST_MAX = 1000;
 
 const PROVEEDOR_SELECT = "id, nombre, rnc, tiene_credito, dias_credito, forma_pago, notas";
@@ -105,8 +105,13 @@ function mapProveedor(row: ProveedorRow): Proveedor | null {
     tieneCredito: Boolean(row.tiene_credito),
     diasCredito: Number.isFinite(dias) && dias > 0 ? Math.trunc(dias) : 0,
     formaPago: parseFormaPago(row.forma_pago),
-    notas: trimText(row.notas, NOTAS_MAX) || null,
+    notas: notasProveedorDeFila(row.notas),
   };
+}
+
+/** Lectura completa: no recorta. El techo de 8000 se aplica al escribir. */
+export function notasProveedorDeFila(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function proveedorNombre(embed: ProveedorEmbed | undefined, fallbackId: string): string {
@@ -205,6 +210,15 @@ export function parseProveedorInput(body: ProveedorBody): { ok: true; data: Omit
   if (body.formaPago != null && body.formaPago !== "" && !formaPago) {
     return { ok: false, message: "La forma de pago tiene que ser efectivo, transferencia o mixto" };
   }
+  let notas: string | null;
+  try {
+    notas = leerNotasProveedor(body.notas);
+  } catch (error) {
+    if (error instanceof FichaError) {
+      return { ok: false, message: error.message };
+    }
+    throw error;
+  }
   return {
     ok: true,
     data: {
@@ -213,7 +227,7 @@ export function parseProveedorInput(body: ProveedorBody): { ok: true; data: Omit
       tieneCredito,
       diasCredito,
       formaPago,
-      notas: trimText(body.notas, NOTAS_MAX) || null,
+      notas,
     },
   };
 }

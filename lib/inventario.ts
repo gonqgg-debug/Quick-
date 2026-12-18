@@ -1,4 +1,5 @@
-import { actualizarCostoRecepcion, actualizarFichaProducto, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
+import { actualizarCostoRecepcion, actualizarFichaProducto, borrarFotoProducto, guardarFotoProducto, prepararFoto, registrarCambios, resolverProductoId, unidadesPresentacionCompra } from "@/lib/fichas";
+import { isUuid } from "@/lib/facturas-shared";
 import {
   deltaMovimiento,
   diferenciaConteo,
@@ -21,6 +22,8 @@ import { todayDayKey } from "@/lib/local-day";
 import { getSupabaseAdminClient } from "@/lib/supabase";
 
 const TIENDA = "quick";
+export const EXISTENCIAS_PAGE = 200;
+export const MOVIMIENTOS_PAGE = 500;
 
 function num(value: unknown): number | null {
   if (value == null || value === "") {
@@ -466,7 +469,63 @@ export async function leerConteo(sesionId: string) {
     throw new FichaError("No encontramos ese conteo", 404);
   }
   const preview = await previsualizarConteo(sesionId);
-  return { conteo: mapSesion(data as Record<string, unknown>), preview };
+  const lineas = await listarLineasConteo(sesionId);
+  return { conteo: mapSesion(data as Record<string, unknown>), preview, lineas };
+}
+
+async function listarLineasConteo(sesionId: string) {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("inventario_sesion_lineas")
+    .select("id, producto_id, ubicacion, cantidad, foto_id, contado_por")
+    .eq("sesion_id", sesionId)
+    .order("id");
+  if (error) {
+    throw error;
+  }
+  return (data ?? []).map((row) => ({
+    id: String(row.id),
+    productoId: String(row.producto_id),
+    ubicacion: String(row.ubicacion),
+    cantidad: num(row.cantidad),
+    fotoId: text(row.foto_id),
+    contadoPor: text(row.contado_por),
+  }));
+}
+
+export async function borrarFotoLineaConteo(sesionId: string, lineaId: string) {
+  if (!isUuid(sesionId) || !isUuid(lineaId)) {
+    throw new FichaError("No encontramos esa línea", 404);
+  }
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("inventario_sesion_lineas")
+    .select("id, producto_id, foto_id")
+    .eq("id", lineaId)
+    .eq("sesion_id", sesionId)
+    .maybeSingle();
+  if (error) {
+    throw error;
+  }
+  if (!data) {
+    throw new FichaError("No encontramos esa línea", 404);
+  }
+  const fotoId = typeof data.foto_id === "string" && data.foto_id ? data.foto_id : "";
+  if (!fotoId) {
+    throw new FichaError("Esa línea no tiene foto", 404);
+  }
+  const { error: clearError } = await supabase.from("inventario_sesion_lineas").update({ foto_id: null }).eq("id", lineaId);
+  if (clearError) {
+    throw clearError;
+  }
+  const { data: otras, error: otrasError } = await supabase.from("inventario_sesion_lineas").select("id").eq("foto_id", fotoId).limit(1);
+  if (otrasError) {
+    throw otrasError;
+  }
+  if (!otras?.length) {
+    await borrarFotoProducto(String(data.producto_id), fotoId);
+  }
+  return { borrada: true, lineaId, fotoId };
 }
 
 export async function previsualizarConteo(sesionId: string) {
@@ -548,13 +607,29 @@ export async function cerrarConteoSesion(sesionId: string, actor: string) {
   return { id: sesionId, estado: "cerrada", repetido: false, ajustes, pendientes };
 }
 
-export async function listarMovimientos(filtro: { productoId?: string; desde?: string; hasta?: string; tipo?: string }) {
+function paginaInventario(filtro: { cursor?: string | null; limit?: string | number | null }, defaultLimit: number) {
+  const offset = Math.max(0, Number.parseInt(String(filtro.cursor ?? "0"), 10) || 0);
+  const parsed = typeof filtro.limit === "number" ? filtro.limit : Number.parseInt(String(filtro.limit ?? ""), 10);
+  const limit = Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.trunc(parsed), defaultLimit) : defaultLimit;
+  return { offset, limit };
+}
+
+export async function listarMovimientos(filtro: {
+  productoId?: string;
+  desde?: string;
+  hasta?: string;
+  tipo?: string;
+  cursor?: string | null;
+  limit?: string | number | null;
+}) {
+  const { offset, limit } = paginaInventario(filtro, MOVIMIENTOS_PAGE);
   const supabase = getSupabaseAdminClient();
   let query = supabase
     .from("existencias_movimientos")
     .select("id, producto_id, tipo, cantidad, cantidad_fijada, existencia_despues, ref_tipo, ref_id, actor, notas, creado_en, ocurrido_en, products(nombre)")
     .order("ocurrido_en", { ascending: false })
-    .limit(500);
+    .order("id", { ascending: false })
+    .range(offset, offset + limit);
   if (filtro.productoId) {
     const productoId = await resolverProductoId(filtro.productoId);
     query = query.eq("producto_id", productoId);
@@ -573,7 +648,13 @@ export async function listarMovimientos(filtro: { productoId?: string; desde?: s
   if (error) {
     throw error;
   }
-  return (data ?? []).map(mapMovimiento);
+  const rows = (data ?? []).map((row) => mapMovimiento(row as Record<string, unknown>));
+  const hasMore = rows.length > limit;
+  const movimientos = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    movimientos,
+    nextCursor: hasMore ? String(offset + limit) : null,
+  };
 }
 
 function mapMovimiento(row: Record<string, unknown>) {
@@ -596,7 +677,14 @@ function mapMovimiento(row: Record<string, unknown>) {
   };
 }
 
-export async function listarExistencias(filtro: { q?: string; proveedorId?: string; bajoMinimo?: boolean }) {
+export async function listarExistencias(filtro: {
+  q?: string;
+  proveedorId?: string;
+  bajoMinimo?: boolean;
+  cursor?: string | null;
+  limit?: string | number | null;
+}) {
+  const { offset, limit } = paginaInventario(filtro, EXISTENCIAS_PAGE);
   const supabase = getSupabaseAdminClient();
   let idsProveedor: string[] | null = null;
   if (filtro.proveedorId) {
@@ -606,7 +694,7 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
     }
     idsProveedor = (data ?? []).map((row) => String(row.producto_id));
     if (!idsProveedor.length) {
-      return [];
+      return { existencias: [], nextCursor: null as string | null };
     }
   }
   let query = supabase
@@ -614,7 +702,8 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
     .select("id, nombre, codigo_odoo, codigo_barras, existencia, existencia_contada_en, minimo, maximo, punto_reorden")
     .not("existencia", "is", null)
     .order("nombre")
-    .limit(200);
+    .order("id")
+    .range(offset, offset + limit);
   if (idsProveedor) {
     query = query.in("id", idsProveedor);
   }
@@ -626,20 +715,21 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
   if (error) {
     throw error;
   }
-  const productos = (data ?? [])
-    .map((row) => ({
-      id: String(row.id),
-      nombre: String(row.nombre ?? ""),
-      codigoOdoo: text(row.codigo_odoo),
-      existencia: num(row.existencia),
-      contadoEn: text(row.existencia_contada_en),
-      minimo: num(row.minimo),
-      maximo: num(row.maximo),
-      puntoReorden: num(row.punto_reorden),
-    }))
-    .filter((item) => !filtro.bajoMinimo || (item.minimo != null && item.existencia != null && item.existencia < item.minimo));
+  const filas = (data ?? []).map((row) => ({
+    id: String(row.id),
+    nombre: String(row.nombre ?? ""),
+    codigoOdoo: text(row.codigo_odoo),
+    existencia: num(row.existencia),
+    contadoEn: text(row.existencia_contada_en),
+    minimo: num(row.minimo),
+    maximo: num(row.maximo),
+    puntoReorden: num(row.punto_reorden),
+  }));
+  const hasMore = filas.length > limit;
+  const pagina = hasMore ? filas.slice(0, limit) : filas;
+  const productos = pagina.filter((item) => !filtro.bajoMinimo || (item.minimo != null && item.existencia != null && item.existencia < item.minimo));
   if (!productos.length) {
-    return [];
+    return { existencias: [], nextCursor: hasMore ? String(offset + limit) : null };
   }
   const { data: movimientos, error: movimientosError } = await supabase
     .from("existencias_movimientos")
@@ -650,14 +740,17 @@ export async function listarExistencias(filtro: { q?: string; proveedorId?: stri
   if (movimientosError) {
     throw movimientosError;
   }
-  return productos.map((producto) => {
-    const desde = producto.contadoEn;
-    const suyos = (movimientos ?? [])
-      .filter((row) => String(row.producto_id) === producto.id && (!desde || String(row.creado_en) >= desde))
-      .slice(0, 50)
-      .map((row) => mapMovimiento(row as Record<string, unknown>));
-    return { ...producto, movimientos: suyos };
-  });
+  return {
+    existencias: productos.map((producto) => {
+      const desde = producto.contadoEn;
+      const suyos = (movimientos ?? [])
+        .filter((row) => String(row.producto_id) === producto.id && (!desde || String(row.creado_en) >= desde))
+        .slice(0, 50)
+        .map((row) => mapMovimiento(row as Record<string, unknown>));
+      return { ...producto, movimientos: suyos };
+    }),
+    nextCursor: hasMore ? String(offset + limit) : null,
+  };
 }
 
 export async function registrarMovimientoManual(body: Record<string, unknown>, actor: string) {

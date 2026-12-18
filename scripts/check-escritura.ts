@@ -6,6 +6,7 @@ import { AmbiguoError } from "../lib/hechos-shared";
 import { sugerirCantidad } from "../lib/fichas-shared";
 import { parseCalendario, leerNotasProveedor, NOTAS_PROVEEDOR_MAX } from "../lib/fichas-shared";
 import { parseVentaInput } from "../lib/admin-ventas";
+import { cajaTurnoPatchPayload, leerTipoTurnoCaja } from "../lib/admin-caja";
 import { yesterdayDayKey, addDaysToDayKey } from "../lib/local-day";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -60,6 +61,14 @@ assert(
   ESCRITURA_AGENT_ENDPOINTS.some((item) => item.path.includes("/inventario/niveles") && /Directo/i.test(item.describe)),
   "los máximos en bloque son directos"
 );
+const patchTurno = ESCRITURA_AGENT_ENDPOINTS.find((item) => item.method === "PATCH" && item.path === "/api/agent/caja/turnos/{id}");
+assert(patchTurno && /parcial/i.test(patchTurno.describe) && /reportadoEfectivo/i.test(patchTurno.describe) && /USD|tasaUsdDop/i.test(patchTurno.describe), "el PATCH de turnos documenta parcial y USD");
+const postTurno = ESCRITURA_AGENT_ENDPOINTS.find((item) => item.method === "POST" && item.path === "/api/agent/caja/turnos");
+assert(postTurno && /disashop/i.test(postTurno.describe) && /reportadoEfectivo/i.test(postTurno.describe), "el POST de turnos documenta tipo Disashop y USD");
+const soloNotas = cajaTurnoPatchPayload({ notas: "faltó vuelto" });
+assert(Object.keys(soloNotas).join(",") === "notas" && soloNotas.notas === "faltó vuelto", "el PATCH de turno no pisa montos omitidos");
+assert(leerTipoTurnoCaja({ notas: "Cierre Disashop AM" }, { inferirDeNotas: true }) === "disashop", "notas Disashop infieren tipo disashop");
+assert(leerTipoTurnoCaja({ tipo: "pos", notas: "Disashop" }) === "pos", "tipo explícito gana a las notas");
 
 let sinGonzalo = false;
 try {
